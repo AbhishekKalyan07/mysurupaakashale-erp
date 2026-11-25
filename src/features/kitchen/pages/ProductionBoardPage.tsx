@@ -151,7 +151,7 @@ export function ProductionBoardPage() {
             className="flex items-center gap-2 min-h-[44px]"
           >
             <Contrast size={16} />
-            <span>{highContrast ? "Standard View" : "High Contrast"}</span>
+            <span>High Contrast</span>
           </Button>
         </div>
       </div>

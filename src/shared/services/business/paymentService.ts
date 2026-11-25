@@ -533,7 +533,7 @@ class PaymentService {
           toName: resolvedMeta.customerName || capturedPayment.customerName,
           planName: resolvedMeta.planName,
           billingMonth: formatBillingMonthLong(billingMonth),
-          totalAmount: invoiceTotal,
+          totalAmount: capturedPayment.amount,
           invoiceNumber,
           paymentMethod: capturedPayment.paymentMethod.replace("_", " "),
           pdfBase64: pdf.output("datauristring").split(",")[1],

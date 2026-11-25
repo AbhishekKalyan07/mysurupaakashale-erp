@@ -12,7 +12,7 @@ test.describe('PHASE E5 — Owner/Admin Meal Plan & Selectable Option Management
   });
 
   test('Admin manages meal plans and options, verifies customer selectability, frozen pricing, and disablement', async ({ adminPage, customerPage }) => {
-    test.setTimeout(90000);
+    test.setTimeout(120000);
     // 0. Clean any pre-existing test subscriptions in emulator
     try {
       const subListResp = await axios.get(

@@ -129,8 +129,9 @@ export class OrderVerificationService {
       mealType: MealType;
     }
     const expectedTargets: ExpectedMealTarget[] = [];
-    const publishedDailyMenu =
-      await dailyMenuRepository.getPublishedByDate(businessDate);
+    const publishedDailyMenu = isHoliday
+      ? null
+      : await dailyMenuRepository.getPublishedByDate(businessDate);
 
     if (!isHoliday) {
       for (const sub of eligibleSubs) {

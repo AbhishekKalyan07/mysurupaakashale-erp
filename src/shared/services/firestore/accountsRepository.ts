@@ -475,12 +475,18 @@ export class AccountsRepository {
           let count = 0;
           if (counterDoc.exists()) {
             const data = counterDoc.data();
-            if (
-              typeof data[year] === "number" &&
-              Number.isInteger(data[year]) &&
-              data[year] >= 0
-            ) {
-              count = data[year];
+            if (year in data && data[year] !== undefined) {
+              if (
+                typeof data[year] === "number" &&
+                Number.isInteger(data[year]) &&
+                data[year] >= 0
+              ) {
+                count = data[year];
+              } else {
+                throw new Error(
+                  `[AccountsRepository] Invalid invoice counter value for year ${year}: ${String(data[year])}`,
+                );
+              }
             }
           }
           const newCount = count + 1;
@@ -489,6 +495,12 @@ export class AccountsRepository {
           return `${customPrefix}-${year}-${padded}`;
         });
       } catch (err) {
+        if (
+          err instanceof Error &&
+          err.message.includes("Invalid invoice counter value")
+        ) {
+          throw err;
+        }
         if (attempt < maxRetries) {
           await new Promise((resolve) =>
             setTimeout(resolve, attempt * 60 + Math.random() * 40),
