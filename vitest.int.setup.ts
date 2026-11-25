@@ -25,7 +25,7 @@ try {
   let config;
   try {
     config = JSON.parse(readFileSync(firebaseJsonPath, 'utf-8'));
-  } catch (_e) {
+  } catch {
     // Fallback to directory of this file if not found in cwd
     firebaseJsonPath = path.resolve(__dirname, 'firebase.json');
     config = JSON.parse(readFileSync(firebaseJsonPath, 'utf-8'));

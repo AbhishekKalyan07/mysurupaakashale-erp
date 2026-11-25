@@ -2082,9 +2082,10 @@ export function AdminCustomersPage() {
           <div className="space-y-4">
             {/* Desktop Table View */}
             <Card className="p-0 overflow-hidden shadow-md border-primary/20 hidden lg:block">
-              <table className="w-full text-left text-sm font-sans">
-                <thead className="bg-primary/5 text-text-muted font-bold text-[10px] uppercase tracking-wider border-b border-primary/10">
-                  <tr>
+              <div className="overflow-auto max-h-[70vh]">
+                <table className="w-full text-left text-sm font-sans">
+                  <thead className="sticky top-0 z-10 bg-card text-text-muted font-bold text-[10px] uppercase tracking-wider border-b border-primary/10">
+                    <tr className="bg-primary/5">
                     <th className="px-6 py-4">Customer</th>
                     <th className="px-6 py-4">Contact</th>
                     <th className="px-6 py-4">Address</th>
@@ -2184,7 +2185,8 @@ export function AdminCustomersPage() {
                     );
                   })}
                 </tbody>
-              </table>
+                </table>
+              </div>
             </Card>
 
             {/* Mobile / Tablet Card View */}

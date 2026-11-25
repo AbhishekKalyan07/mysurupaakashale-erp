@@ -2322,9 +2322,13 @@ class OrderService {
       "picked_up",
       "out_for_delivery",
     ];
+    const isSelfCustomer = auth?.currentUser?.uid === customerId;
     const ordersToSync = activeOrders.filter(
       (o) =>
         !TERMINAL_AND_LOCKED_STATUSES.includes(o.status) &&
+        (!isSelfCustomer ||
+          (o.status === "scheduled" &&
+            (o.kitchenStatus || "scheduled") === "scheduled")) &&
         (!targetMealType || targetMealType === "all" || o.mealType === targetMealType),
     );
 
