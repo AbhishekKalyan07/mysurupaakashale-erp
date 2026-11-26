@@ -651,7 +651,10 @@ service cloud.firestore {
       allow update: if
         (isAdmin() && (isPaidActivation() || isUnpaidActivation() || isPaymentLinkUpdate() || isAdminGeneralManagement())) ||
         (isOwnSubscription() && onlyChangedFields(['status', 'updatedAt', 'pauseStartDate', 'pauseEndDate', 'quantity', 'mealPreferences', 'autoRenew', 'cancellationDate']) &&
-         request.resource.data.get('quantity', 1) > 0 &&
+         request.resource.data.get('quantity', 1) is int &&
+         request.resource.data.get('quantity', 1) >= 1 &&
+         request.resource.data.get('quantity', 1) <= 50 &&
+         (unchanged('mealPreferences') || isValidMealPreferencesList(request.resource.data.mealPreferences, /databases/$(database)/documents/mealPlans/$(resource.data.planId))) &&
          (isAllowedCustomerTransition() ||
           (unchanged('status') && (resource.data.status == 'pending_payment' || resource.data.status == 'active' || resource.data.status == 'paused') &&
            request.resource.data.diff(resource.data).affectedKeys().hasAny(['quantity', 'mealPreferences', 'pauseStartDate', 'pauseEndDate', 'autoRenew', 'cancellationDate']))));
@@ -1004,6 +1007,11 @@ service cloud.firestore {
                        (isSignedIn() &&
                         request.resource.data.customerId == request.auth.uid &&
                         request.resource.data.status in ['draft', 'issued'] &&
+                        request.resource.data.get('paidAmount', 0) == 0 &&
+                        request.resource.data.get('creditApplied', 0) == 0 &&
+                        request.resource.data.get('collectedAmount', 0) == 0 &&
+                        request.resource.data.get('paymentId', null) == null &&
+                        request.resource.data.get('paidAt', null) == null &&
                         request.resource.data.subscriptionId is string &&
                         exists(/databases/$(database)/documents/subscriptions/$(request.resource.data.subscriptionId)) &&
                         get(/databases/$(database)/documents/subscriptions/$(request.resource.data.subscriptionId)).data.customerId == request.auth.uid &&
@@ -1017,6 +1025,7 @@ service cloud.firestore {
       allow update: if ((isAdmin() || isAccounts()) && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0) ||
                        (isSignedIn() &&
                         resource.data.customerId == request.auth.uid &&
+                        onlyChangedFields(['lineItems', 'subtotal', 'totalAmount', 'updatedAt']) &&
                         request.resource.data.customerId == request.auth.uid &&
                         resource.data.subscriptionId == request.resource.data.subscriptionId &&
                         resource.data.status in ['draft', 'issued', 'overdue'] &&
@@ -1221,9 +1230,9 @@ service cloud.firestore {
       // Staff may only create attendance records for themselves (staffId must equal auth.uid).
       // Prevents one staff member from creating records for another.
       allow create: if isAdmin() || isAccounts() ||
-                       (isSignedIn() && request.resource.data.staffId == request.auth.uid);
+                       (isSignedIn() && role() in ['admin', 'accounts', 'kitchen', 'delivery_partner'] && request.resource.data.staffId == request.auth.uid);
       allow update: if isAdmin() || isAccounts() ||
-                       (isSignedIn() && resource.data.staffId == request.auth.uid &&
+                       (isSignedIn() && role() in ['admin', 'accounts', 'kitchen', 'delivery_partner'] && resource.data.staffId == request.auth.uid &&
                         onlyChangedFields(['checkOutTime', 'updatedAt', 'notes', 'totalWorkingHours']) &&
                         unchanged('status') && unchanged('checkInTime') && unchanged('date'));
       allow delete: if isAdmin() || isAccounts();
@@ -1232,7 +1241,7 @@ service cloud.firestore {
       allow read: if isSignedIn() && (resource.data.staffId == request.auth.uid || isAdmin() || isAccounts());
       // Staff may only submit leave requests for themselves.
       allow create: if isAdmin() || isAccounts() ||
-                       (isSignedIn() && request.resource.data.staffId == request.auth.uid);
+                       (isSignedIn() && role() in ['admin', 'accounts', 'kitchen', 'delivery_partner'] && request.resource.data.staffId == request.auth.uid);
       // Admin/Accounts ONLY for leave updates. Staff cannot edit submitted leaves.
       allow update: if isAdmin() || isAccounts();
       allow delete: if isAdmin() || isAccounts();

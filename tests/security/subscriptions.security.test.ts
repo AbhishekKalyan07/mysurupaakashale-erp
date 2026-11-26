@@ -591,4 +591,38 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
       createdAt: new Date()
     }));
   });
+
+  it('DENY: Customer cannot update subscription with empty mealPreferences or non-integer quantity', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'subscriptions', 'sub-active-validation'), {
+        id: 'sub-active-validation',
+        customerId: CUSTOMER_UID,
+        planId: 'plan-1',
+        planTier: 'standard',
+        quantity: 1,
+        pricePerDaySnapshot: 100,
+        deliveryAddressId: 'addr-1',
+        zoneId: 'zone-1',
+        mealPreferences: [{ mealType: 'breakfast', selectedOptionId: null }],
+        status: 'active',
+        startDate: '2026-10-01',
+        billingCycle: 'monthly',
+        autoRenew: true,
+        updatedAt: new Date(),
+      });
+    });
+
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    const subRef = doc(db, 'subscriptions', 'sub-active-validation');
+
+    await assertFails(updateDoc(subRef, {
+      mealPreferences: [],
+      updatedAt: new Date(),
+    }));
+
+    await assertFails(updateDoc(subRef, {
+      quantity: 0.5,
+      updatedAt: new Date(),
+    }));
+  });
 });

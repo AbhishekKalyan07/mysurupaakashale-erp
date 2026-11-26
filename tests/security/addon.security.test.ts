@@ -532,4 +532,50 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       })
     );
   });
+
+  it('DENY: Customer cannot set paidAmount on add-on invoice create or tamper paidAmount on update', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertFails(
+      setDoc(doc(db, 'invoices', 'inv-forged-paid-create'), {
+        id: 'inv-forged-paid-create',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        totalAmount: 40,
+        subtotal: 40,
+        paidAmount: 40,
+        currency: 'INR',
+        status: 'issued',
+        lineItems: [{ description: 'Paneer', amount: 40 }],
+        createdAt: new Date(),
+      })
+    );
+
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'invoices', 'inv-to-tamper-paid'), {
+        id: 'inv-to-tamper-paid',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        totalAmount: 40,
+        subtotal: 40,
+        paidAmount: 0,
+        currency: 'INR',
+        status: 'issued',
+        lineItems: [{ description: 'Paneer', amount: 40 }],
+        createdAt: new Date(),
+      });
+    });
+
+    await assertFails(
+      updateDoc(doc(db, 'invoices', 'inv-to-tamper-paid'), {
+        lineItems: [
+          { description: 'Paneer', amount: 40 },
+          { description: 'Curd', amount: 20 },
+        ],
+        subtotal: 60,
+        totalAmount: 60,
+        paidAmount: 60,
+        updatedAt: new Date(),
+      })
+    );
+  });
 });
