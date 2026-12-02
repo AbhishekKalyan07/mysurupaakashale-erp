@@ -185,15 +185,17 @@ function MenuCard({
         )}
         {isDraft && (
           <>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => onPublish(menu.id)}
-              disabled={isActionLoading}
-            >
-              <Globe size={14} />
-              Publish
-            </Button>
+            {role === "admin" && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => onPublish(menu.id)}
+                disabled={isActionLoading}
+              >
+                <Globe size={14} />
+                Publish
+              </Button>
+            )}
             <Button
               variant="danger"
               size="sm"
@@ -205,7 +207,7 @@ function MenuCard({
             </Button>
           </>
         )}
-        {isPublished && (
+        {isPublished && role === "admin" && (
           <Button
             variant="secondary"
             size="sm"

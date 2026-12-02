@@ -187,8 +187,9 @@ export function DesktopSignupPage() {
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#5a4a44] p-1"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-[#5a4a44] p-2 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 >
                   {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
                 </button>
@@ -211,8 +212,13 @@ export function DesktopSignupPage() {
                 />
                 <button
                   type="button"
+                  aria-label={
+                    showConfirmPassword
+                      ? "Hide confirm password"
+                      : "Show confirm password"
+                  }
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#5a4a44] p-1"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-[#5a4a44] p-2 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 >
                   {showConfirmPassword ? (
                     <EyeOff size={20} />

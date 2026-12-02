@@ -1,5 +1,7 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useId } from "react";
 import { parseFirestoreDate } from "@/shared/utils/dateUtils";
+import { useScrollLock } from "@/shared/hooks/useScrollLock";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { QueryDocumentSnapshot } from "firebase/firestore";
 import { useQuery } from "@tanstack/react-query";
 import { formatAllottedId } from "@/shared/utils/displayId";
@@ -73,7 +75,7 @@ function isSafeScreenshotUrl(url: string | null | undefined): boolean {
 }
 
 async function downloadSingleScreenshot(payment: ManualPayment, customer?: any) {
-  if (!payment.screenshotUrl) return;
+  if (!payment.screenshotUrl || !isSafeScreenshotUrl(payment.screenshotUrl)) return;
   try {
     const { automationService } = await import("@/shared/services/firestore/automationService");
     const userMap = new Map<string, any>();
@@ -100,6 +102,11 @@ function ExportReceiptsModal({
   isOpen: boolean;
   onClose: () => void;
 }) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useScrollLock(isOpen);
+  useFocusTrap(modalRef, isOpen, { onEscape: onClose });
+
   const [exportType, setExportType] = useState<"today" | "specific_date" | "last_30" | "last_90">("today");
   const [selectedDate, setSelectedDate] = useState(getTodayInTimezone());
   const [isExporting, setIsExporting] = useState(false);
@@ -147,17 +154,29 @@ function ExportReceiptsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-background border border-primary/20 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div
+        ref={modalRef}
+        className="bg-background border border-primary/20 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+      >
         <div className="bg-primary/5 px-6 py-4 border-b border-primary/10 flex justify-between items-center">
-          <h3 className="text-base font-bold font-sans text-primary flex items-center gap-2">
+          <h3
+            id={titleId}
+            className="text-base font-bold font-sans text-primary flex items-center gap-2"
+          >
             <FileArchive className="text-gold" size={20} />
             Export Payment Receipts
           </h3>
           <button
             onClick={onClose}
+            aria-label="Close"
             disabled={isExporting}
-            className="text-text-muted hover:text-primary p-1 rounded-lg transition-colors cursor-pointer"
+            className="text-text-muted hover:text-primary p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg transition-colors cursor-pointer"
           >
             <X size={18} />
           </button>
@@ -275,6 +294,11 @@ function PaymentDetailDialog({
   payment: ManualPayment;
   onClose: () => void;
 }) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useScrollLock(true);
+  useFocusTrap(modalRef, true, { onEscape: onClose });
+
   const [notes, setNotes] = useState("");
   const [confirmAction, setConfirmAction] = useState<
     "approve" | "reject" | null
@@ -342,13 +366,24 @@ function PaymentDetailDialog({
     : payment.paymentDate;
 
   return (
-    <div className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-background rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto border border-primary/10">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        ref={modalRef}
+        className="bg-background rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto border border-primary/10"
+      >
         {/* Header */}
         <div className="p-6 border-b border-primary/10 bg-primary/5">
           <div className="flex justify-between items-start">
             <div>
-              <h2 className="text-xl font-bold text-primary font-display">
+              <h2
+                id={titleId}
+                className="text-xl font-bold text-primary font-display"
+              >
                 Payment Details
               </h2>
               <p className="text-text-muted text-xs font-mono mt-1 bg-background px-2 py-1 rounded inline-block border border-primary/10">
@@ -357,7 +392,8 @@ function PaymentDetailDialog({
             </div>
             <button
               onClick={onClose}
-              className="text-text-muted hover:text-red-500 transition-colors p-1 bg-background rounded-full border border-primary/10"
+              aria-label="Close"
+              className="text-text-muted hover:text-red-500 transition-colors p-2 min-w-[44px] min-h-[44px] flex items-center justify-center bg-background rounded-full border border-primary/10"
             >
               <XCircle size={20} />
             </button>

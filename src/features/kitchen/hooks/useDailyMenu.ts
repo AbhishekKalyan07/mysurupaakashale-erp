@@ -33,7 +33,7 @@ export function usePublishedDailyMenuByDate(date: string) {
 
 export function useCreateDailyMenu() {
   const queryClient = useQueryClient();
-  const { role } = useAuth();
+  const { role, profile } = useAuth();
 
   return useMutation({
     mutationFn: async (
@@ -43,9 +43,12 @@ export function useCreateDailyMenu() {
       >,
     ) => {
       const id = crypto.randomUUID();
+      const resolvedKitchenId =
+        menuData.kitchenId ?? (profile as any)?.kitchenId ?? undefined;
       await dailyMenuRepository.create(
         {
           ...menuData,
+          ...(resolvedKitchenId ? { kitchenId: resolvedKitchenId } : {}),
           createdAt: Timestamp.now(),
           updatedAt: Timestamp.now(),
           publishedAt: null,
@@ -202,6 +205,9 @@ export function usePublishDailyMenu() {
 
   return useMutation({
     mutationFn: async (menuId: string) => {
+      if (role !== "admin") {
+        throw new Error("Only administrators can publish daily menus.");
+      }
       const user = getAuth().currentUser;
       const targetMenu = await dailyMenuRepository.getById(menuId);
       if (!targetMenu) {
@@ -261,6 +267,9 @@ export function useArchiveDailyMenu() {
 
   return useMutation({
     mutationFn: async (menuId: string) => {
+      if (role !== "admin") {
+        throw new Error("Only administrators can archive daily menus.");
+      }
       // Client-side archive
       await dailyMenuRepository.update(menuId, {
         status: "archived",

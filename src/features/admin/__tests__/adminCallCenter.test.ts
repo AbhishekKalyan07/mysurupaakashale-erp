@@ -713,10 +713,13 @@ describe("Admin Call-Center — Today's Meal & Add-on Control", () => {
       expect(addonOrder?.isAddon).toBe(true);
       expect(addonOrder?.price).toBe(80);
 
-      // Check invoice in storage
-      const inv = inMemoryInvoices.get("inv_sub-101_2026-09-30");
-      expect(inv.totalAmount).toBe(6380); // 6300 + 80
-      const lineItem = inv.lineItems.find((li: any) => li.addonId === "addon_paneer");
+      // Check invoice in storage (add-ons are billed on dedicated inv_addon_* invoice)
+      const mainInv = inMemoryInvoices.get("inv_sub-101_2026-09-30");
+      expect(mainInv.totalAmount).toBe(6300);
+      const addonInv = inMemoryInvoices.get("inv_addon_sub-101_2026-10-31");
+      expect(addonInv).toBeDefined();
+      expect(addonInv.totalAmount).toBe(80);
+      const lineItem = addonInv.lineItems.find((li: any) => li.addonId === "addon_paneer");
       expect(lineItem).toBeDefined();
       expect(lineItem.amount).toBe(80);
 

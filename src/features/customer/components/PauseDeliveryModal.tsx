@@ -1,16 +1,34 @@
-import { useState } from "react";
+import { useState, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { getTodayIST } from "@/shared/utils/dateUtils";
+import { pricingService } from "@/shared/services/business/pricingService";
+import { useScrollLock } from "@/shared/hooks/useScrollLock";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { toast } from "react-hot-toast";
 import { X } from "lucide-react";
 
+function isSundayDateStr(dateStr: string): boolean {
+  if (!dateStr || !dateStr.includes("-")) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return false;
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 0;
+}
+
 export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useScrollLock(true);
+  useFocusTrap(modalRef, true, { onEscape: onClose });
+
   const todayStr = getTodayIST();
   const [todayYear, todayMonth, todayDay] = todayStr.split("-").map(Number);
-  // Calculate tomorrow in IST
+  // Calculate tomorrow in IST (advance past Sunday so minDate is never a Sunday)
   const tomorrowObj = new Date(
     Date.UTC(todayYear, todayMonth - 1, todayDay + 1),
   );
+  if (tomorrowObj.getUTCDay() === 0) {
+    tomorrowObj.setUTCDate(tomorrowObj.getUTCDate() + 1);
+  }
   const minDateStr = tomorrowObj.toISOString().split("T")[0];
 
   const [date, setDate] = useState("");
@@ -24,6 +42,10 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
 
   const handlePause = async () => {
     if (!date || selectedMeals.length === 0) return;
+    if (isSundayDateStr(date)) {
+      toast.error("Sundays are already holidays with no deliveries. Please select another date.");
+      return;
+    }
     try {
       await skipDay.mutateAsync({
         subscriptionId: subscription.id,
@@ -40,10 +62,21 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="relative bg-background rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-7 border border-primary/20 max-h-[90dvh] overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4 pb-safe"
+    >
+      <div
+        ref={modalRef}
+        className="relative bg-background rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-7 border border-primary/20 max-h-[90dvh] overflow-y-auto"
+      >
         <div className="flex items-center justify-between gap-2 mb-4">
-          <h2 className="text-xl sm:text-2xl font-bold font-display text-primary">
+          <h2
+            id={titleId}
+            className="text-xl sm:text-2xl font-bold font-display text-primary"
+          >
             Schedule Pause
           </h2>
           <button
@@ -55,8 +88,8 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
           </button>
         </div>
         <p className="text-sm font-sans text-text-muted mb-6 font-medium leading-relaxed bg-primary/5 p-4 rounded-xl border border-primary/10">
-          Select a future date to pause deliveries. You can choose which
-          specific meals to cancel for that day.
+          Select a future date to pause deliveries. Sundays are holidays and
+          excluded automatically.
         </p>
 
         <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
@@ -68,6 +101,12 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
           min={minDateStr}
           onChange={(e) => {
             const newDate = e.target.value;
+            if (newDate && isSundayDateStr(newDate)) {
+              toast.error("Sundays are holidays with no deliveries. Please select a different date.");
+              setDate("");
+              setSelectedMeals([]);
+              return;
+            }
             setDate(newDate);
             setSelectedMeals(
               newDate
@@ -125,16 +164,15 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
               if (remainingMeals.includes("dinner"))
                 sortedRemaining.push("dinner");
               const remainingKey = sortedRemaining.join("_");
-              const matrix = subscription?.pricingMatrixSnapshot as
-                | Record<string, number>
-                | undefined;
               const remainingPrice =
-                matrix && matrix[remainingKey] !== undefined
-                  ? matrix[remainingKey] * (subscription.quantity || 1)
-                  : sortedRemaining.length === 0
-                    ? 0
-                    : (subscription.pricePerDaySnapshot || 0) *
-                      (subscription.quantity || 1);
+                sortedRemaining.length > 0
+                  ? pricingService.calculateAggregatedAmount(
+                      subscription,
+                      remainingKey,
+                      subscription.quantity || 1,
+                      date,
+                    )
+                  : 0;
 
               return (
                 <div className="mt-4 pt-3 border-t border-primary/10 space-y-2">

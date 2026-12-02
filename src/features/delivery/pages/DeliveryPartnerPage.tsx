@@ -45,7 +45,7 @@ export function DeliveryPartnerPage() {
     activeMeal,
     role || undefined,
   );
-  const { zoneMap } = useReferenceData();
+  const { zoneMap } = useReferenceData([], { includePartners: false });
 
   const assignedZones =
     profile?.role === "delivery_partner" && profile.zoneIds?.length > 0

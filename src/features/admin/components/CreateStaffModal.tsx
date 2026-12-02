@@ -4,7 +4,7 @@ import { z } from "zod";
 import { X } from "lucide-react";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
-import { STAFF_ROLES } from "@/shared/constants/roles";
+import { NON_ADMIN_STAFF_ROLES } from "@/shared/constants/roles";
 import { useCreateStaffUser } from "../hooks/useAdmin";
 import { useDeliveryZones } from "../hooks/useDeliveryZones";
 import { toast } from "react-hot-toast";
@@ -24,7 +24,7 @@ const staffSchema = z
         /[^A-Za-z0-9]/,
         "Password must contain at least one special character",
       ),
-    role: z.enum(STAFF_ROLES as [string, ...string[]]),
+    role: z.enum(NON_ADMIN_STAFF_ROLES as [string, ...string[]]),
     kitchenId: z.string().optional(),
     vehicleType: z.enum(["bike", "bicycle", "on_foot", "other"]).optional(),
     zoneIds: z.array(z.string()).optional(),
@@ -189,7 +189,7 @@ export function CreateStaffModal({ onClose }: Props) {
                 {...register("role")}
                 className="w-full h-10 px-3 rounded-lg border border-rice-300 focus:ring-2 focus:ring-leaf-600 bg-white capitalize"
               >
-                {STAFF_ROLES.map((role) => (
+                {NON_ADMIN_STAFF_ROLES.map((role) => (
                   <option key={role} value={role}>
                     {role.replace("_", " ")}
                   </option>

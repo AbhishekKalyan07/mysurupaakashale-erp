@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { failureQueueService } from "../failureQueueService";
 import { failureQueueRepository } from "@/shared/services/firestore/failureQueueRepository";
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
+import { orderRepository } from "@/shared/services/firestore/orderRepository";
 import { orderService } from "@/shared/services/business/orderService";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 
@@ -17,6 +18,13 @@ vi.mock("@/shared/services/firestore/failureQueueRepository", () => ({
 vi.mock("@/shared/services/firestore/subscriptionRepository", () => ({
   subscriptionRepository: {
     getById: vi.fn(),
+  },
+}));
+
+vi.mock("@/shared/services/firestore/orderRepository", () => ({
+  orderRepository: {
+    getById: vi.fn(),
+    list: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -149,7 +157,7 @@ describe("Bug 5: FailureQueueService", () => {
     ).rejects.toThrow("Subscription sub_20 not found in database");
   });
 
-  it("Scenario D: Retry delegates to idempotent orderService.generateOrdersForSubscription", async () => {
+  it("Scenario D: Retry delegates to idempotent orderService.generateOrdersForSubscription when confirmed order exists", async () => {
     vi.mocked(failureQueueRepository.getById).mockResolvedValue(mockRecord);
     vi.mocked(subscriptionRepository.getById).mockResolvedValue({
       id: "sub_20",
@@ -157,10 +165,37 @@ describe("Bug 5: FailureQueueService", () => {
       status: "active",
     } as any);
     vi.mocked(orderService.generateOrdersForSubscription).mockResolvedValue(0); // already generated
+    vi.mocked(orderRepository.getById).mockResolvedValue({
+      id: "ord_sub_20_2026-09-20_lunch",
+      status: "scheduled",
+    } as any);
 
     const result = await failureQueueService.retryFailure("fail_1", adminActor);
     expect(result.success).toBe(true);
     // Verified that orderService.generateOrdersForSubscription preserves idempotency and does not duplicate
     expect(orderService.generateOrdersForSubscription).toHaveBeenCalledTimes(1);
+    expect(failureQueueRepository.updateStatus).toHaveBeenCalledWith(
+      "fail_1",
+      "resolved",
+      "admin_123",
+    );
+  });
+
+  it("Scenario H: Retry throws and does NOT mark resolved when 0 orders generated and no active order exists", async () => {
+    vi.mocked(failureQueueRepository.getById).mockResolvedValue(mockRecord);
+    vi.mocked(subscriptionRepository.getById).mockResolvedValue({
+      id: "sub_20",
+      customerId: "cust_10",
+      status: "active",
+    } as any);
+    vi.mocked(orderService.generateOrdersForSubscription).mockResolvedValue(0);
+    vi.mocked(orderRepository.getById).mockResolvedValue(null);
+    vi.mocked(orderRepository.list).mockResolvedValue([]);
+
+    await expect(
+      failureQueueService.retryFailure("fail_1", adminActor),
+    ).rejects.toThrow("No order was generated for lunch on 2026-09-20");
+
+    expect(failureQueueRepository.updateStatus).not.toHaveBeenCalled();
   });
 });

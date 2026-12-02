@@ -188,6 +188,20 @@ function initServiceWorker() {
       console.warn("[SW] Legacy service worker cleanup skipped:", e);
     });
 
+    // When a newly installed Service Worker takes over an already-controlled tab
+    // (via skipWaiting + clientsClaim), reload once so the in-memory JS heap
+    // matches the updated precache assets and Firestore rules contract.
+    if ("serviceWorker" in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let isRefreshing = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (hadController && !isRefreshing) {
+          isRefreshing = true;
+          window.location.reload();
+        }
+      });
+    }
+
     const updateSW = registerSW({
       immediate: true,
       onRegisteredSW(_swUrl, r) {

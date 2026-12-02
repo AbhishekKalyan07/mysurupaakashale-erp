@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -216,6 +216,22 @@ export function SubscriptionWizardPage() {
   });
   const watchedPincode = watch("pincode");
 
+  // Initialize selected options once plan is loaded (via effect, never during render)
+  useEffect(() => {
+    if (plan && !lunchOptionId && !dinnerOptionId) {
+      const lunchSlot = plan.mealSlots?.find((s) => s.mealType === "lunch");
+      const dinnerSlot = plan.mealSlots?.find((s) => s.mealType === "dinner");
+      const activeLunchOptions = (lunchSlot?.options || []).filter(
+        (o) => o.isActive !== false && o.isCustomerSelectable !== false,
+      );
+      const activeDinnerOptions = (dinnerSlot?.options || []).filter(
+        (o) => o.isActive !== false && o.isCustomerSelectable !== false,
+      );
+      setLunchOptionId(activeLunchOptions[0]?.id || "");
+      setDinnerOptionId(activeDinnerOptions[0]?.id || "");
+    }
+  }, [plan, lunchOptionId, dinnerOptionId]);
+
   if (isPlansLoading || isSettingsLoading || isSubLoading) {
     return <LoadingScreen />;
   }
@@ -232,7 +248,7 @@ export function SubscriptionWizardPage() {
         <ErrorState
           title="Active Subscription Exists"
           description="You already have an active or pending meal plan. You must cancel your current plan before switching to a new one."
-          onRetry={() => navigate("/customer/dashboard")}
+          onRetry={() => navigate("/dashboard")}
         />
       </div>
     );
@@ -263,24 +279,10 @@ export function SubscriptionWizardPage() {
       const activeDinnerOptions = (dinnerSlot?.options || []).filter(
         (o) => o.isActive !== false && o.isCustomerSelectable !== false,
       );
-      if (activeLunchOptions[0]) setLunchOptionId(activeLunchOptions[0].id);
-      if (activeDinnerOptions[0]) setDinnerOptionId(activeDinnerOptions[0].id);
+      setLunchOptionId(activeLunchOptions[0]?.id || "");
+      setDinnerOptionId(activeDinnerOptions[0]?.id || "");
     }
   };
-
-  // Initialize selected options once plan is loaded
-  if (plan && !lunchOptionId && !dinnerOptionId) {
-    const lunchSlot = plan?.mealSlots?.find((s) => s.mealType === "lunch");
-    const dinnerSlot = plan?.mealSlots?.find((s) => s.mealType === "dinner");
-    const activeLunchOptions = (lunchSlot?.options || []).filter(
-      (o) => o.isActive !== false && o.isCustomerSelectable !== false,
-    );
-    const activeDinnerOptions = (dinnerSlot?.options || []).filter(
-      (o) => o.isActive !== false && o.isCustomerSelectable !== false,
-    );
-    if (activeLunchOptions[0]) setLunchOptionId(activeLunchOptions[0].id);
-    if (activeDinnerOptions[0]) setDinnerOptionId(activeDinnerOptions[0].id);
-  }
 
   // PART 3: Do not automatically select or confirm customer address/pincode on their behalf.
   // The customer must explicitly select a saved address or add and confirm a new one.
@@ -365,13 +367,13 @@ export function SubscriptionWizardPage() {
     if (enabledMeals.lunch) {
       mealPreferences.push({
         mealType: "lunch" as const,
-        selectedOptionId: lunchOptionId,
+        selectedOptionId: lunchOptionId || null,
       });
     }
     if (enabledMeals.dinner) {
       mealPreferences.push({
         mealType: "dinner" as const,
-        selectedOptionId: dinnerOptionId,
+        selectedOptionId: dinnerOptionId || null,
       });
     }
 
@@ -475,7 +477,7 @@ export function SubscriptionWizardPage() {
             Subscribe to {plan?.name}
           </h1>
           <p className="text-ink-500 text-xs font-sans mt-0.5">
-            Step {step} of 3
+            Step {step} of 4
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -533,7 +535,7 @@ export function SubscriptionWizardPage() {
                   type="button"
                   onClick={() => handleSelectPlan(p.id)}
                   className={`px-4 py-2 text-xs font-sans font-semibold rounded-lg border transition-all ${
-                    p.id === selectedPlanId
+                    p.id === plan?.id
                       ? "bg-emerald-600 text-stone-50 border-emerald-600"
                       : "bg-rice-100 text-ink-600 border-rice-300 hover:bg-rice-200"
                   }`}

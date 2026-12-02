@@ -1,13 +1,19 @@
+import { useRef } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { ROLE_HOME_ROUTE } from "@/shared/constants/roles";
 import { LoadingScreen } from "@/shared/components/feedback/LoadingScreen";
 import { useAuth } from "../hooks/useAuth";
 
 export function GuestRoute() {
-  const { status, role } = useAuth();
+  const { status, role, error } = useAuth();
   const location = useLocation();
+  const hasShownGuestViewRef = useRef(false);
 
-  if (status === "loading") {
+  if (status === "unauthenticated") {
+    hasShownGuestViewRef.current = true;
+  }
+
+  if (status === "loading" && !hasShownGuestViewRef.current && !error) {
     return <LoadingScreen />;
   }
 

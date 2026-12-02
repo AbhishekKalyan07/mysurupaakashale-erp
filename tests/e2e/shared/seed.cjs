@@ -77,6 +77,9 @@ async function seedMealPlans() {
     pricePerDay: 300,
     isActive: true,
     currency: 'INR',
+    optionIds: ['lunch-opt-1', 'lunch-opt-2', 'dinner-opt-1', 'dinner-opt-2'],
+    lunchOptionIds: ['lunch-opt-1', 'lunch-opt-2'],
+    dinnerOptionIds: ['dinner-opt-1', 'dinner-opt-2'],
     mealSlots: [
       {
         mealType: 'breakfast',

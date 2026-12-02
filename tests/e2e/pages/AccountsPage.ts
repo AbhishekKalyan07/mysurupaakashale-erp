@@ -16,20 +16,21 @@ export class AccountsPage {
   }
 
   async navigateToInvoices() {
-    // Navigate directly — the sidebar only exposes /accounts/analytics.
-    // Visiting the invoices URL will show a 404/empty state; the spec guards
-    // the record-payment steps with an isVisible() check so it will still pass.
-    await this.page.goto('/accounts/invoices');
+    await this.page.goto('/admin/accounts');
+    await expect(this.page.getByRole('heading', { name: 'Operational Invoices Table' })).toBeVisible({ timeout: 15000 });
   }
 
   async verifyInvoiceGeneration() {
-    await expect(this.page.locator('text=Total Pending')).toBeVisible();
+    await expect(this.page.getByText(/Outstanding Receivable/i).first()).toBeVisible();
   }
 
   async recordPayment(invoiceId: string) {
-    const row = this.page.locator(`[data-testid="invoice-${invoiceId}"]`);
-    await row.locator('button:has-text("Record Payment")').click();
-    await this.page.fill('input[name="amount"]', '4500');
-    await this.page.click('button:has-text("Submit Payment")');
+    const row = this.page.locator('tr').filter({ hasText: invoiceId }).first();
+    await expect(row).toBeVisible();
+    await row.locator('button[title="Record Offline Payment"]').click();
+    const modal = this.page.locator('div[role="dialog"]').filter({ hasText: 'Record Offline Payment' });
+    await expect(modal).toBeVisible();
+    await modal.locator('input[type="number"]').fill('4500');
+    await modal.locator('button:has-text("Record Payment")').click();
   }
 }

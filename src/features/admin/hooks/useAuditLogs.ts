@@ -36,6 +36,11 @@ export function useExportAuditLogs() {
       const { resolveAuditReferences } = await import("../utils/auditReferenceResolver");
       const resolvedRefs = await resolveAuditReferences(allLogs);
 
+      const toCsvCell = (val: unknown) => {
+        const safe = sanitizeSpreadsheetValue(String(val ?? ""));
+        return `"${String(safe).replace(/"/g, '""')}"`;
+      };
+
       const header = [
         "Timestamp",
         "Action",
@@ -52,23 +57,30 @@ export function useExportAuditLogs() {
 
         let actorDisplay = log.performedByName;
         if (!actorDisplay) {
-           actorDisplay = resolvedRefs[`user:${log.performedBy}`] || log.performedByRole || "Unknown user";
+          actorDisplay =
+            resolvedRefs[`user:${log.performedBy}`] ||
+            log.performedByRole ||
+            "Unknown user";
         }
 
         const roleDisplay = log.performedByRole || "";
 
         let entityDisplay = "";
         if (log.entityId) {
-           entityDisplay = resolvedRefs[`${log.entityType}:${log.entityId}`] || "Unknown entity";
+          entityDisplay =
+            resolvedRefs[`${log.entityType}:${log.entityId}`] ||
+            "Unknown entity";
         }
-        
-        const safeActor = sanitizeSpreadsheetValue(actorDisplay);
-        const safeEntity = sanitizeSpreadsheetValue(entityDisplay);
-        
-        const csvActor = `"${String(safeActor).replace(/"/g, '""')}"`;
-        const csvEntity = `"${String(safeEntity).replace(/"/g, '""')}"`;
 
-        return `"${date}","${log.action}",${csvActor},"${roleDisplay}","${log.entityType || ""}",${csvEntity},"${JSON.stringify(log.details || {}).replace(/"/g, '""')}"`;
+        return [
+          toCsvCell(date),
+          toCsvCell(log.action),
+          toCsvCell(actorDisplay),
+          toCsvCell(roleDisplay),
+          toCsvCell(log.entityType || ""),
+          toCsvCell(entityDisplay),
+          toCsvCell(JSON.stringify(log.details || {})),
+        ].join(",");
       });
 
       return [header, ...rows].join("\n");

@@ -42,10 +42,12 @@ export function calculatePayroll(
 
   const overtimeBonus = overtimeHours * otRate;
 
-  // Deductions: if they worked fewer days than standard, deduct proportionately.
-  const dailyWage = basic / standardWorkingDays;
+  // Deductions: guard against non-positive standardWorkingDays to avoid Infinity/NaN.
+  const hasValidWorkingDays =
+    Number.isFinite(standardWorkingDays) && standardWorkingDays > 0;
+  const dailyWage = hasValidWorkingDays ? basic / standardWorkingDays : 0;
   let leaveDeduction = 0;
-  if (totalWorkingDays < standardWorkingDays) {
+  if (hasValidWorkingDays && totalWorkingDays < standardWorkingDays) {
     const daysShort = standardWorkingDays - totalWorkingDays;
     leaveDeduction = daysShort * dailyWage * leaveDeductionMultiplier;
   }

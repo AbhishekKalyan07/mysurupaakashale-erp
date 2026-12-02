@@ -482,6 +482,7 @@ export function PaymentHistoryPage() {
                   </PremiumButton>
                 </div>
                 <ManualPaymentPanel
+                  key={selectedInvoice.id}
                   subscriptionId={
                     selectedInvoice.subscriptionId ||
                     activeSubscription?.id ||

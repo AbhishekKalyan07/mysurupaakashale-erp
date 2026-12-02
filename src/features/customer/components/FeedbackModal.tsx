@@ -1,5 +1,5 @@
 import { Timestamp } from "firebase/firestore";
-import { useState } from "react";
+import { useState, useRef, useId } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -12,6 +12,8 @@ import { serverTimestamp } from "firebase/firestore";
 import { toast } from "react-hot-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/shared/lib/queryKeys";
+import { useScrollLock } from "@/shared/hooks/useScrollLock";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 
 const feedbackSchema = z.object({
   category: z.enum(["food_quality", "delivery_issue", "packaging", "other"]),
@@ -29,6 +31,11 @@ interface FeedbackModalProps {
 }
 
 export function FeedbackModal({ isOpen, onClose }: FeedbackModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useScrollLock(isOpen);
+  useFocusTrap(modalRef, isOpen, { onEscape: onClose });
+
   const { firebaseUser } = useAuth();
   const queryClient = useQueryClient();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -80,10 +87,21 @@ export function FeedbackModal({ isOpen, onClose }: FeedbackModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 backdrop-blur-sm p-3 sm:p-4">
-      <Card className="w-full max-w-md p-5 sm:p-6 max-h-[90dvh] overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/50 backdrop-blur-sm p-3 sm:p-4 pb-safe"
+    >
+      <Card
+        ref={modalRef}
+        className="w-full max-w-md p-5 sm:p-6 max-h-[90dvh] overflow-y-auto"
+      >
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-bold flex items-center gap-2 text-ink-900">
+          <h2
+            id={titleId}
+            className="text-xl font-bold flex items-center gap-2 text-ink-900"
+          >
             <MessageSquareWarning className="text-amber-500" /> Report an Issue
           </h2>
           <Button

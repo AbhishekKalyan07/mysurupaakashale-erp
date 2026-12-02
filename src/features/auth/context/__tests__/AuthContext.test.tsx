@@ -10,6 +10,7 @@ import { userRepository } from "@/shared/services/firestore/userRepository";
 // Mock dependencies
 vi.mock("@/shared/lib/firebase", () => ({
   auth: {},
+  clearFirestorePersistence: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("firebase/auth", () => ({
@@ -27,6 +28,8 @@ vi.mock("@/shared/services/firestore/userRepository", () => ({
 vi.mock("../../services/authService", () => ({
   signOutUser: vi.fn(() => Promise.resolve()),
   handleGoogleRedirectResult: vi.fn(() => Promise.resolve()),
+  isAuthTransactionPending: vi.fn(() => false),
+  subscribeAuthTransaction: vi.fn(() => vi.fn()),
 }));
 
 const { onAuthStateChanged } = await import("firebase/auth");
@@ -329,5 +332,104 @@ describe("AuthContext - Strict Firestore Resolution", () => {
     // Should immediately be authenticated with cached role without waiting for Firestore
     expect(getStatus()).toBe("authenticated");
     expect(getRole()).toBe("kitchen");
+  });
+
+  it("13. skips the 20s profile timeout signOutUser while on /signup (M7)", async () => {
+    vi.useFakeTimers();
+    const { signOutUser } = await import("../../services/authService");
+    const originalPath = window.location.pathname;
+    window.history.pushState({}, "", "/signup");
+
+    try {
+      renderComponent();
+
+      act(() => {
+        authStateCallback({ uid: "new-signup-user" });
+      });
+
+      act(() => {
+        firestoreCallback(null);
+      });
+
+      await act(async () => {
+        vi.advanceTimersByTime(25000);
+      });
+
+      expect(signOutUser).not.toHaveBeenCalled();
+    } finally {
+      window.history.pushState({}, "", originalPath || "/");
+      vi.useRealTimers();
+    }
+  });
+
+  it("14. subscribes to user profile only once per login even after role hydrates (Nit 9)", () => {
+    renderComponent();
+
+    act(() => {
+      authStateCallback({ uid: "user123" });
+    });
+
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      firestoreCallback({ id: "user123", role: "customer", displayId: "MP-C001", isActive: true });
+    });
+
+    expect(getRole()).toBe("customer");
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(1);
+  });
+
+  it("15. preserves deactivated-user error across reload when clearFirestorePersistence terminates db (M7)", async () => {
+    const { clearFirestorePersistence } = await import("@/shared/lib/firebase");
+    vi.mocked(clearFirestorePersistence).mockResolvedValueOnce(true);
+    sessionStorage.clear();
+
+    const originalLocation = window.location;
+    const reloadSpy = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { ...originalLocation, pathname: "/login", reload: reloadSpy },
+    });
+
+    try {
+      renderComponent();
+
+      act(() => {
+        authStateCallback({ uid: "user-deactivated" });
+      });
+
+      act(() => {
+        firestoreCallback({ role: "customer", isActive: false });
+      });
+
+      await act(async () => {
+        authStateCallback(null);
+      });
+
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem("auth_preserved_error")).toContain(
+        "Your account has been deactivated",
+      );
+
+      // Re-mount AuthProvider (simulating post-reload cold boot)
+      act(() => {
+        root.unmount();
+        root = createRoot(container!);
+        root.render(
+          <AuthProvider>
+            <TestComponent />
+          </AuthProvider>,
+        );
+      });
+
+      expect(getError()).toContain("Your account has been deactivated");
+      expect(sessionStorage.getItem("auth_preserved_error")).toBeNull();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+      sessionStorage.clear();
+    }
   });
 });

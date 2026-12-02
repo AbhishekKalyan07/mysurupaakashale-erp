@@ -215,11 +215,10 @@ export function usePartnerBoard(
           },
           deliverySession: {
             ...session?.deliverySession,
-            startedAt: serverTimestamp() as unknown as Timestamp,
+            startedAt:
+              session?.deliverySession?.startedAt ||
+              (serverTimestamp() as unknown as Timestamp),
             totalAssigned: allOrders.length,
-            delivered: 0,
-            failed: 0,
-            returned: 0,
           } as any,
         });
       } else if (

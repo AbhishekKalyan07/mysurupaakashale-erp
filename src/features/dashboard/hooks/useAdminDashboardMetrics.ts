@@ -5,10 +5,12 @@ import {
   collection,
   query,
   onSnapshot,
+  getCountFromServer,
   Timestamp,
   orderBy,
 } from "firebase/firestore";
 import { db } from "@/shared/lib/firebase";
+import { pricingService } from "@/shared/services/business/pricingService";
 
 import type { Order } from "@/shared/types";
 import { getTodayInTimezone } from "@/shared/lib/date";
@@ -118,30 +120,46 @@ export function useAdminDashboardMetrics() {
       });
     };
 
-    const unsubUsers = onSnapshot(
-      query(
-        collection(db, "users"),
-        where("role", "in", ["customer", "delivery_partner"]),
-      ),
-      (snap) => {
-        let customers = 0;
-        let drivers = 0;
-        snap.forEach((doc) => {
-          if (doc.data().role === "customer") customers++;
-          if (doc.data().role === "delivery_partner") drivers++;
-        });
-        updateMetrics({ totalCustomers: customers, activeDrivers: drivers });
-      },
-      (_error) =>
-        updateMetrics({ firestoreStatus: "offline", systemStatus: "degraded" }),
-    );
+    let isCancelled = false;
 
-    const unsubSubs = onSnapshot(
-      query(collection(db, "subscriptions"), where("status", "==", "active")),
-      (snap) => updateMetrics({ activeSubscriptions: snap.size }),
-      (_error) =>
-        updateMetrics({ firestoreStatus: "offline", systemStatus: "degraded" }),
-    );
+    const fetchAggregateCounts = async () => {
+      try {
+        const [customersSnap, driversSnap, subsSnap] = await Promise.all([
+          getCountFromServer(
+            query(collection(db, "users"), where("role", "==", "customer")),
+          ),
+          getCountFromServer(
+            query(
+              collection(db, "users"),
+              where("role", "==", "delivery_partner"),
+              where("isActive", "==", true),
+            ),
+          ),
+          getCountFromServer(
+            query(
+              collection(db, "subscriptions"),
+              where("status", "==", "active"),
+            ),
+          ),
+        ]);
+        if (isCancelled) return;
+        updateMetrics({
+          totalCustomers: customersSnap.data().count,
+          activeDrivers: driversSnap.data().count,
+          activeSubscriptions: subsSnap.data().count,
+        });
+      } catch {
+        if (!isCancelled) {
+          updateMetrics({
+            firestoreStatus: "offline",
+            systemStatus: "degraded",
+          });
+        }
+      }
+    };
+
+    void fetchAggregateCounts();
+    const countsInterval = setInterval(fetchAggregateCounts, 60_000);
 
     const unsubOrders = onSnapshot(
       query(collection(db, "orders"), where("date", "==", today)),
@@ -244,42 +262,24 @@ export function useAdminDashboardMetrics() {
           }
         });
 
-        const MATRIX = {
-          basic: {
-            breakfast: 60,
-            lunch: 65,
-            dinner: 65,
-            breakfast_lunch: 115,
-            lunch_dinner: 115,
-            breakfast_dinner: 115,
-            breakfast_lunch_dinner: 159,
-          },
-          regular: {
-            breakfast: 60,
-            lunch: 85,
-            dinner: 85,
-            breakfast_lunch: 140,
-            lunch_dinner: 140,
-            breakfast_dinner: 140,
-            breakfast_lunch_dinner: 210,
-          },
-        };
-
-        for (const [_, orders] of Array.from(deliveredSubOrders.entries())) {
-          const first = orders[0];
-          const tier = (first.planTier || "regular") as "basic" | "regular";
-          const matrix = MATRIX[tier] || MATRIX.regular;
-          const meals = orders.map((o) => o.mealType);
-          const sortedMeals = [];
+        for (const [, subOrders] of Array.from(deliveredSubOrders.entries())) {
+          const first = subOrders[0];
+          const tier = first.planTier || "regular";
+          const matrix = pricingService.resolveSyncBasePricing(
+            today,
+            tier,
+          ) as unknown as Record<string, number>;
+          const meals = subOrders.map((o) => o.mealType);
+          const sortedMeals: string[] = [];
           if (meals.includes("breakfast")) sortedMeals.push("breakfast");
           if (meals.includes("lunch")) sortedMeals.push("lunch");
           if (meals.includes("dinner")) sortedMeals.push("dinner");
-          const key = sortedMeals.join("_") as keyof typeof matrix;
+          const key = sortedMeals.join("_");
           const qty = first.mealQuantity || 1;
           if (key && matrix[key] !== undefined) {
             revenue += matrix[key] * qty;
           } else {
-            revenue += orders.reduce((sum, o) => sum + (o.price || 0), 0);
+            revenue += subOrders.reduce((sum, o) => sum + (o.price || 0), 0);
           }
         }
         revenue += nonSubDeliveredRevenue;
@@ -296,9 +296,9 @@ export function useAdminDashboardMetrics() {
           totalKitchenExpected === 0
             ? 100
             : Math.round(
-                ((ready + outForDelivery + delivered) / totalKitchenExpected) *
-                  100,
-              );
+              ((ready + outForDelivery + delivered) / totalKitchenExpected) *
+              100,
+            );
 
         const totalDeliveryExpected =
           outForDelivery + delivered + failedDeliveries;
@@ -478,8 +478,8 @@ export function useAdminDashboardMetrics() {
     );
 
     return () => {
-      unsubUsers();
-      unsubSubs();
+      isCancelled = true;
+      clearInterval(countsInterval);
       unsubOrders();
       unsubFeedback();
       unsubPayments();

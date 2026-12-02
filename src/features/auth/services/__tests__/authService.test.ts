@@ -66,6 +66,7 @@ vi.mock("@/shared/lib/firebase", () => ({
   auth: { name: "mock-auth" },
   db: { name: "mock-db" },
   functions: { name: "mock-functions" },
+  clearFirestorePersistence: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock("firebase/functions", () => ({
@@ -93,6 +94,7 @@ import {
   signUpWithGoogle,
   cancelGoogleSignup,
   handleGoogleRedirectResult,
+  isAuthTransactionPending,
 } from "../authService";
 
 describe("authService - signUpCustomer Failure Injections", () => {
@@ -451,5 +453,17 @@ describe("authService - additional helper functions", () => {
     expect(userRepository.update).toHaveBeenCalledWith("redir-existing", expect.objectContaining({
       googleConnected: true,
     }));
+  });
+
+  it("handleGoogleRedirectResult marks isAuthTransactionPending while completing redirect (M7)", async () => {
+    let pendingDuringRedirect = false;
+    mockGetRedirectResult.mockImplementationOnce(async () => {
+      pendingDuringRedirect = isAuthTransactionPending();
+      return null;
+    });
+
+    await handleGoogleRedirectResult();
+    expect(pendingDuringRedirect).toBe(true);
+    expect(isAuthTransactionPending()).toBe(false);
   });
 });

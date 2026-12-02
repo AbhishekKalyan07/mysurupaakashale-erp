@@ -1,7 +1,9 @@
 import { failureQueueRepository, type FailureQueueRecord } from "@/shared/services/firestore/failureQueueRepository";
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
+import { orderRepository } from "@/shared/services/firestore/orderRepository";
 import { orderService } from "@/shared/services/business/orderService";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
+import { where } from "firebase/firestore";
 import type { MealType } from "@/shared/types";
 
 export interface FailureQueueActor {
@@ -52,11 +54,37 @@ export class FailureQueueService {
         throw new Error(`Subscription ${record.subscriptionId} not found in database`);
       }
 
-      await orderService.generateOrdersForSubscription(
+      const generatedCount = await orderService.generateOrdersForSubscription(
         sub,
         record.date,
         [record.mealType as MealType],
       );
+
+      if (!generatedCount || generatedCount <= 0) {
+        const expectedOrderId = `ord_${record.subscriptionId}_${record.date}_${record.mealType}`;
+        const existingById = await orderRepository.getById(expectedOrderId);
+        let hasActiveOrder =
+          existingById &&
+          existingById.status !== "cancelled" &&
+          existingById.status !== "skipped";
+
+        if (!hasActiveOrder) {
+          const matchingOrders = await orderRepository.list(
+            where("subscriptionId", "==", record.subscriptionId),
+            where("date", "==", record.date),
+            where("mealType", "==", record.mealType),
+          );
+          hasActiveOrder = matchingOrders.some(
+            (o) => o.status !== "cancelled" && o.status !== "skipped",
+          );
+        }
+
+        if (!hasActiveOrder) {
+          throw new Error(
+            `No order was generated for ${record.mealType} on ${record.date}. Incident remains pending.`,
+          );
+        }
+      }
 
       await failureQueueRepository.updateStatus(failureId, "resolved", actor.uid);
 

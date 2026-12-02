@@ -13,7 +13,11 @@ import {
 } from "@/features/hr/hooks/usePayroll";
 import { toast } from "react-hot-toast";
 import type { UserProfile } from "@/shared/types";
-import { STAFF_ROLES, ROLE_LABELS } from "@/shared/constants/roles";
+import {
+  NON_ADMIN_STAFF_ROLES,
+  STAFF_ROLES,
+  ROLE_LABELS,
+} from "@/shared/constants/roles";
 
 const staffSchema = z.object({
   fullName: z.string().min(2, "Name is required"),
@@ -79,11 +83,18 @@ export function EditStaffModal({ user, onClose }: Props) {
 
   const onSubmit = async (data: StaffForm) => {
     try {
+      const safeRole =
+        user.role === "admin"
+          ? "admin"
+          : (NON_ADMIN_STAFF_ROLES as string[]).includes(data.role)
+            ? data.role
+            : user.role;
+
       const payload: any = {
         fullName: data.fullName,
         phone: data.phone,
         email: data.email,
-        role: data.role,
+        role: safeRole,
       };
 
       if (data.role === "kitchen" && data.kitchenId) {
@@ -183,16 +194,26 @@ export function EditStaffModal({ user, onClose }: Props) {
 
             <div className="space-y-1">
               <label className="text-sm font-medium text-ink-700">Role</label>
-              <select
-                {...register("role")}
-                className="w-full h-10 px-3 rounded-lg border border-rice-300 focus:ring-2 focus:ring-leaf-600 bg-white"
-              >
-                {STAFF_ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
-                  </option>
-                ))}
-              </select>
+              {user.role === "admin" ? (
+                <input
+                  type="text"
+                  value={ROLE_LABELS.admin}
+                  disabled
+                  aria-label="Role"
+                  className="w-full h-10 px-3 rounded-lg border border-rice-300 bg-rice-50 text-ink-600 cursor-not-allowed"
+                />
+              ) : (
+                <select
+                  {...register("role")}
+                  className="w-full h-10 px-3 rounded-lg border border-rice-300 focus:ring-2 focus:ring-leaf-600 bg-white"
+                >
+                  {NON_ADMIN_STAFF_ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+              )}
               {errors.role && (
                 <p className="text-xs text-danger">{errors.role.message}</p>
               )}

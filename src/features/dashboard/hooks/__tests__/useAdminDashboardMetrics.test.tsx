@@ -3,8 +3,7 @@ import { useAdminDashboardMetrics } from "../useAdminDashboardMetrics";
 
 vi.mock("react", () => ({
   useEffect: vi.fn((cb) => {
-    const cleanup = cb();
-    if (typeof cleanup === "function") cleanup();
+    cb();
   }),
   useMemo: vi.fn((cb) => cb()),
 }));
@@ -23,10 +22,14 @@ vi.mock("@tanstack/react-query", () => {
     })),
     useQuery: vi.fn((options: any) => {
       if (options.queryFn) {
-        // simulate a call
         options.queryFn();
       }
-      return { data: queryData, isLoading: false };
+      return {
+        get data() {
+          return queryData;
+        },
+        isLoading: false,
+      };
     }),
   };
 });
@@ -37,21 +40,20 @@ vi.mock("firebase/firestore", () => {
     where: vi.fn(),
     query: vi.fn(),
     orderBy: vi.fn(),
+    getCountFromServer: vi.fn().mockResolvedValue({
+      data: () => ({ count: 3 }),
+    }),
     onSnapshot: vi.fn((_q, cb) => {
-      // simulate snapshot
       cb({
         size: 1,
         forEach: (fn: any) => {
-          fn({
-            data: () => ({ role: "customer" }),
-          });
           fn({
             data: () => ({
               status: "delivered",
               kitchenStatus: "ready_for_pickup",
               price: 150,
               outForDeliveryAt: { toMillis: () => 1000 },
-              deliveredAt: { toMillis: () => 61000 }, // 1 min diff
+              deliveredAt: { toMillis: () => 61000 },
             }),
           });
         },
@@ -64,6 +66,20 @@ vi.mock("firebase/firestore", () => {
     },
   };
 });
+
+vi.mock("@/shared/services/business/pricingService", () => ({
+  pricingService: {
+    resolveSyncBasePricing: vi.fn(() => ({
+      breakfast: 60,
+      lunch: 85,
+      dinner: 85,
+      breakfast_lunch: 140,
+      lunch_dinner: 140,
+      breakfast_dinner: 140,
+      breakfast_lunch_dinner: 210,
+    })),
+  },
+}));
 
 vi.mock("@/shared/lib/firebase", () => ({
   db: {},
@@ -78,11 +94,13 @@ describe("useAdminDashboardMetrics", () => {
     vi.clearAllMocks();
   });
 
-  it("runs without throwing and computes basic metrics", () => {
+  it("uses getCountFromServer and pricingService to compute metrics", async () => {
     const res = useAdminDashboardMetrics();
+    await new Promise((r) => setTimeout(r, 0));
     expect(res).toBeDefined();
-    // In our mocked setup, we expect the metrics to be updated directly
-    expect(res.data?.totalCustomers).toBe(1);
+    expect(res.data?.totalCustomers).toBe(3);
+    expect(res.data?.activeDrivers).toBe(3);
+    expect(res.data?.activeSubscriptions).toBe(3);
     expect(res.data?.todayOrders.total).toBe(1);
     expect(res.data?.revenueToday).toBe(150);
   });
