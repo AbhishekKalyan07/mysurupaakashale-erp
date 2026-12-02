@@ -67,9 +67,35 @@ const FORBIDDEN_PATTERNS: ForbiddenPattern[] = [
   // Firebase Auth/Firestore emulator addresses hardcoded in production assets
   {
     name: 'hardcoded-emulator-host',
-    regex: /(?:127\.0\.0\.1|localhost):(8085|9099|9199|5001)\b/,
+    regex: /(?:127\.0\.0\.1|localhost):(8080|8085|9099|9199|5001)\b/,
     severity: 'error',
     description: 'Hardcoded local emulator host and port reference',
+  },
+  // Emulator mode flag compiled as enabled into production bundle
+  {
+    name: 'emulator-mode-enabled',
+    regex: /VITE_USE_FIREBASE_EMULATORS["'`]?\s*:\s*["'`]true["'`]|(["'`])VITE_USE_FIREBASE_EMULATORS\1\s*,\s*(["'`])true\2/,
+    severity: 'error',
+    description: 'Firebase emulator flag (VITE_USE_FIREBASE_EMULATORS="true") compiled into production bundle',
+  },
+  // Dummy / test Firebase credentials or project IDs compiled into production bundle
+  {
+    name: 'dummy-api-key',
+    regex: /dummy-api-key/i,
+    severity: 'error',
+    description: 'Dummy Firebase API key leaked into production bundle',
+  },
+  {
+    name: 'demo-project-id',
+    regex: /(?:projectId\s*:\s*["'`]demo-test["'`]|(["'`])VITE_FIREBASE_PROJECT_ID\1\s*,\s*(["'`])demo-test\2)/,
+    severity: 'error',
+    description: 'Demo/test Firebase project ID ("demo-test") configured in production bundle',
+  },
+  {
+    name: 'emulator-connected-log',
+    regex: /\[firebase\]\s*Connected to local Emulator Suite/i,
+    severity: 'error',
+    description: 'Local Firebase Emulator Suite connection log compiled into production bundle',
   },
   // Test runners accidentally bundled
   {

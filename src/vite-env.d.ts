@@ -14,6 +14,10 @@ interface ImportMetaEnv {
   readonly VITE_RAZORPAY_KEY_ID: string;
   /** Set to the literal string "true" to point the app at the local Firebase Emulator Suite. */
   readonly VITE_USE_FIREBASE_EMULATORS?: string;
+  /** EmailJS configuration for customer invoice PDF emails (optional). */
+  readonly VITE_EMAILJS_SERVICE_ID?: string;
+  readonly VITE_EMAILJS_TEMPLATE_ID?: string;
+  readonly VITE_EMAILJS_PUBLIC_KEY?: string;
 }
 
 interface ImportMeta {

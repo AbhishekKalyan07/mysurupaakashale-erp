@@ -65,6 +65,7 @@ export default defineConfig(({ mode }) => {
       registerType: 'autoUpdate',
       injectRegister: null,
       injectManifest: {
+        rollupFormat: 'iife',
         // Exclude massive vendor chunks and reports/charts from precache
         // These will load dynamically when the user actually visits those routes!
         globIgnores: [
@@ -158,16 +159,23 @@ export default defineConfig(({ mode }) => {
             org: process.env.SENTRY_ORG,
             project: process.env.SENTRY_PROJECT,
             authToken: process.env.SENTRY_AUTH_TOKEN,
+            sourcemaps: {
+              filesToDeleteAfterUpload: ['./dist/**/*.map'],
+            },
             // Only upload source maps for production builds
             telemetry: false,
           }),
         ]
       : []),
-    visualizer({
-      filename: 'bundle-stats.html',
-      gzipSize: true,
-      brotliSize: true,
-    })
+    ...(process.env.ANALYZE === 'true'
+      ? [
+          visualizer({
+            filename: 'bundle-stats.html',
+            gzipSize: true,
+            brotliSize: true,
+          }),
+        ]
+      : []),
   ],
   resolve: {
     alias: {
