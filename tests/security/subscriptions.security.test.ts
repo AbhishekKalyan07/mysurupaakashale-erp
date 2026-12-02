@@ -47,7 +47,9 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
         name: 'Standard Plan',
         tier: 'standard',
         pricePerDay: 100,
-        pricingMatrix: { breakfast: 40, lunch: 60, dinner: 60, breakfast_lunch_dinner: 140 }
+        pricingMatrix: { breakfast: 40, lunch: 60, dinner: 60, breakfast_lunch_dinner: 140 },
+        optionIds: ['opt-l1', 'opt-l2'],
+        lunchOptionIds: ['opt-l1', 'opt-l2'],
       });
 
       await setDoc(doc(db, 'users', CUSTOMER_UID, 'addresses', 'addr-1'), {
@@ -73,9 +75,10 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
       await setDoc(doc(db, 'subscriptions', 'sub-active'), {
         id: 'sub-active',
         customerId: CUSTOMER_UID,
+        planId: 'plan-1',
         status: 'active',
         quantity: 1,
-        mealPreferences: [{ mealType: 'breakfast', selectedOptionId: null }],
+        mealPreferences: [{ mealType: 'lunch', selectedOptionId: 'opt-l1' }],
         pauseStartDate: null,
         pauseEndDate: null,
         updatedAt: new Date()
@@ -274,11 +277,63 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
     }));
   });
 
-  it('ALLOW: Customer can update quantity and meal preferences', async () => {
+  it('ALLOW: Customer can update quantity and swap selectedOptionId within same meal slot', async () => {
     const db = env.authenticatedContext(CUSTOMER_UID).firestore();
     await assertSucceeds(updateDoc(doc(db, 'subscriptions', 'sub-active'), {
       quantity: 2,
-      mealPreferences: [{ mealType: 'lunch', selectedOptionId: null }],
+      mealPreferences: [{ mealType: 'lunch', selectedOptionId: 'opt-l2' }],
+      updatedAt: new Date()
+    }));
+  });
+
+  it('DENY: Customer cannot create subscription with fractional quantity or quantity > 50', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    const baseSub = {
+      customerId: CUSTOMER_UID,
+      planId: 'plan-1',
+      planTier: 'standard',
+      pricePerDaySnapshot: 140,
+      pricingMatrixSnapshot: { breakfast: 40, lunch: 60, dinner: 60, breakfast_lunch_dinner: 140 },
+      deliveryAddressId: 'addr-1',
+      zoneId: 'zone-1',
+      mealPreferences: [{ mealType: 'breakfast', selectedOptionId: null }, { mealType: 'lunch', selectedOptionId: null }, { mealType: 'dinner', selectedOptionId: null }],
+      status: 'pending_payment',
+      startDate: '2025-01-01',
+      endDate: null,
+      billingCycle: 'monthly',
+      autoRenew: true,
+      latestPaymentId: null,
+      depositAmount: 1000,
+      deliveryPartnerId: null,
+      pauseStartDate: null,
+      pauseEndDate: null,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    await assertFails(setDoc(doc(db, 'subscriptions', 'frac-qty-sub'), {
+      ...baseSub,
+      id: 'frac-qty-sub',
+      quantity: 0.5,
+    }));
+    await assertFails(setDoc(doc(db, 'subscriptions', 'over-qty-sub'), {
+      ...baseSub,
+      id: 'over-qty-sub',
+      quantity: 51,
+    }));
+  });
+
+  it('DENY: Customer cannot change enrolled mealTypes / comboKey on mealPreferences update', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertFails(updateDoc(doc(db, 'subscriptions', 'sub-active'), {
+      mealPreferences: [{ mealType: 'breakfast', selectedOptionId: null }],
+      updatedAt: new Date()
+    }));
+    await assertFails(updateDoc(doc(db, 'subscriptions', 'sub-active'), {
+      mealPreferences: [
+        { mealType: 'breakfast', selectedOptionId: null },
+        { mealType: 'lunch', selectedOptionId: 'opt-l1' },
+        { mealType: 'dinner', selectedOptionId: null },
+      ],
       updatedAt: new Date()
     }));
   });
@@ -623,6 +678,184 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
     await assertFails(updateDoc(subRef, {
       quantity: 0.5,
       updatedAt: new Date(),
+    }));
+  });
+
+  it('ALLOW/DENY (B2): Admin can partially update legacy subscription docs while direct pending_payment -> active remains blocked', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'subscriptions', 'sub-legacy'), {
+        customerId: CUSTOMER_UID,
+        planTier: 'standard',
+        quantity: 1,
+        status: 'active',
+        startDate: '2026-01-01',
+        mealPreferences: [{ mealType: 'lunch', selectedOptionId: null }],
+        creditBalance: 250,
+        kitchenId: 'kitchen-1',
+        customerName: 'Legacy Customer',
+      });
+      await setDoc(doc(db, 'subscriptions', 'sub-legacy-pending'), {
+        customerId: CUSTOMER_UID,
+        planTier: 'standard',
+        quantity: 1,
+        status: 'pending_payment',
+        startDate: '2026-01-01',
+        mealPreferences: [{ mealType: 'lunch', selectedOptionId: null }],
+      });
+    });
+
+    const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+    await assertSucceeds(updateDoc(doc(adminDb, 'subscriptions', 'sub-legacy'), {
+      lastBilledDate: '2026-10-31',
+      lastInvoiceId: 'inv-legacy-1',
+      updatedAt: new Date(),
+    }));
+    await assertSucceeds(updateDoc(doc(adminDb, 'subscriptions', 'sub-legacy'), {
+      deliveryPartnerId: DELIVERY_UID,
+      updatedAt: new Date(),
+    }));
+    await assertSucceeds(updateDoc(doc(adminDb, 'subscriptions', 'sub-legacy'), {
+      status: 'expired',
+      updatedAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(adminDb, 'subscriptions', 'sub-legacy-pending'), {
+      status: 'active',
+      updatedAt: new Date(),
+    }));
+  });
+
+  it('DENY (M3): Deactivated customer (isActive: false) is blocked from unskipRequests, subscriptions, skips, payments, and invoices', async () => {
+    const INACTIVE_CUST = 'uid-cust-inactive';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', INACTIVE_CUST), { id: INACTIVE_CUST, role: 'customer', isActive: false });
+      await setDoc(doc(db, 'subscriptions', 'sub-inactive-cust'), {
+        id: 'sub-inactive-cust',
+        customerId: INACTIVE_CUST,
+        planId: 'plan-1',
+        planTier: 'standard',
+        quantity: 1,
+        pricePerDaySnapshot: 100,
+        deliveryAddressId: 'addr-1',
+        zoneId: 'zone-1',
+        mealPreferences: [{ mealType: 'lunch', selectedOptionId: null }],
+        status: 'active',
+        startDate: '2026-10-01',
+        billingCycle: 'monthly',
+        autoRenew: true,
+        updatedAt: new Date(),
+      });
+    });
+
+    const inactiveDb = env.authenticatedContext(INACTIVE_CUST).firestore();
+    await assertFails(setDoc(doc(inactiveDb, 'unskipRequests', 'unskip-inactive'), {
+      customerId: INACTIVE_CUST,
+      subscriptionId: 'sub-inactive-cust',
+      date: '2099-12-31',
+      mealType: 'lunch',
+      status: 'pending',
+    }));
+    await assertFails(updateDoc(doc(inactiveDb, 'subscriptions', 'sub-inactive-cust'), {
+      status: 'paused',
+      pauseStartDate: '2099-12-31',
+      updatedAt: new Date(),
+    }));
+    await assertFails(setDoc(doc(inactiveDb, 'subscriptions', 'sub-inactive-cust', 'skips', '2099-12-31'), {
+      mealTypes: ['lunch'],
+      createdAt: new Date(),
+    }));
+    await assertFails(setDoc(doc(inactiveDb, 'payments', 'pay-inactive'), {
+      customerId: INACTIVE_CUST,
+      subscriptionId: 'sub-inactive-cust',
+      amount: 100,
+      status: 'pending',
+      createdAt: new Date(),
+    }));
+    await assertFails(setDoc(doc(inactiveDb, 'invoices', 'inv-inactive'), {
+      id: 'inv-inactive',
+      customerId: INACTIVE_CUST,
+      subscriptionId: 'sub-inactive-cust',
+      lineItems: [{ description: 'Item', amount: 40 }],
+      subtotal: 40,
+      totalAmount: 40,
+      currency: 'INR',
+      status: 'issued',
+    }));
+  });
+
+  it('DENY/ALLOW (M5): Delivery partner & kitchen cannot read delivery_partner PII, while self & active assigned customer can', async () => {
+    const DELIVERY_B_UID = 'uid-delivery-peer';
+    const INACTIVE_CUST = 'uid-customer-inactive-m5';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', DELIVERY_B_UID), {
+        id: DELIVERY_B_UID,
+        role: 'delivery_partner',
+        isActive: true,
+        fullName: 'Peer Driver',
+      });
+      await setDoc(doc(db, 'users', CUSTOMER_UID), {
+        id: CUSTOMER_UID,
+        role: 'customer',
+        isActive: true,
+        deliveryPartnerId: DELIVERY_UID,
+        addressIds: ['addr-1'],
+      });
+      await setDoc(doc(db, 'users', INACTIVE_CUST), {
+        id: INACTIVE_CUST,
+        role: 'customer',
+        isActive: false,
+        deliveryPartnerId: DELIVERY_UID,
+        addressIds: ['addr-1'],
+      });
+    });
+
+    const dpDb = env.authenticatedContext(DELIVERY_UID).firestore();
+    await assertFails(getDoc(doc(dpDb, 'users', DELIVERY_B_UID)));
+    await assertSucceeds(getDoc(doc(dpDb, 'users', DELIVERY_UID)));
+
+    const kitchenDb = env.authenticatedContext(KITCHEN_UID).firestore();
+    await assertFails(getDoc(doc(kitchenDb, 'users', DELIVERY_UID)));
+
+    const inactiveDb = env.authenticatedContext(INACTIVE_CUST).firestore();
+    await assertFails(getDoc(doc(inactiveDb, 'users', DELIVERY_UID)));
+
+    const custDb = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertSucceeds(getDoc(doc(custDb, 'users', DELIVERY_UID)));
+  });
+
+  it('DENY (M3): Deactivated customer cannot write order workflowHistory or trigger notifications', async () => {
+    const INACTIVE_CUST = 'uid-customer-inactive-m3';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', INACTIVE_CUST), {
+        id: INACTIVE_CUST,
+        role: 'customer',
+        isActive: false,
+      });
+      await setDoc(doc(db, 'orders', 'ord-inactive-hist'), {
+        id: 'ord-inactive-hist',
+        customerId: INACTIVE_CUST,
+        date: '2026-10-10',
+        mealType: 'lunch',
+        status: 'scheduled',
+      });
+    });
+
+    const inactiveDb = env.authenticatedContext(INACTIVE_CUST).firestore();
+    await assertFails(setDoc(doc(inactiveDb, 'orders', 'ord-inactive-hist', 'workflowHistory', 'h1'), {
+      fromStatus: 'scheduled',
+      toStatus: 'cancelled',
+      changedBy: INACTIVE_CUST,
+      changedAt: new Date(),
+    }));
+    await assertFails(setDoc(doc(inactiveDb, 'notifications', 'notif-inactive'), {
+      createdBy: INACTIVE_CUST,
+      recipientId: INACTIVE_CUST,
+      type: 'payment_submitted',
+      title: 'Test',
+      message: 'Spam',
     }));
   });
 });

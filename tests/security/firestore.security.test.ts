@@ -978,7 +978,7 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
       paymentMethod: 'UPI',
       referenceNumber: '123',
       paymentDate: '2025-01-01',
-      screenshotUrl: 'http',
+      screenshotUrl: 'https://example.com/proof.png',
       billingMonth: '2025-01',
       status: 'pending',
       verificationDate: null,
@@ -1076,6 +1076,22 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
       await assertFails(setDoc(doc(db, 'payments', 'pay-zero'), {
         ...validPayment,
         amount: 0
+      }));
+    });
+
+    it('DENY: Payment screenshotUrl must be null, https://, or data:image/', async () => {
+      const db = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(setDoc(doc(db, 'payments', 'pay-bad-url-js'), {
+        ...validPayment,
+        screenshotUrl: 'javascript:alert(1)'
+      }));
+      await assertFails(setDoc(doc(db, 'payments', 'pay-bad-url-http'), {
+        ...validPayment,
+        screenshotUrl: 'http://insecure.example.com/p.png'
+      }));
+      await assertSucceeds(setDoc(doc(db, 'payments', 'pay-good-data-url'), {
+        ...validPayment,
+        screenshotUrl: 'data:image/png;base64,iVBORw0KGgo='
       }));
     });
   });
@@ -1767,6 +1783,257 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
           }),
         );
       });
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // 18. PHASE 1 HARDENING NEGATIVE & REGRESSION TESTS
+  // ═══════════════════════════════════════════════════════════════════════════
+  describe('18. Phase 1 Hardening Security Tests', () => {
+    it('DENY: Customer cannot tamper deliveryPartnerId, kitchenId, or non-owned address on order update', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await updateDoc(doc(db, 'users', CUSTOMER_A_UID), { addressIds: ['addr-a'] });
+        await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-a'), {
+          id: 'addr-a', line1: '1 Main', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
+        });
+        await setDoc(doc(db, 'users', CUSTOMER_B_UID, 'addresses', 'addr-b'), {
+          id: 'addr-b', line1: '2 Main', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
+        });
+        await setDoc(doc(db, 'deliveryZones', 'zone-1'), {
+          id: 'zone-1', pincodes: ['570001'], kitchenId: 'kitchen-1',
+        });
+        await setDoc(doc(db, 'orders', 'ord-routing-a'), {
+          customerId: CUSTOMER_A_UID,
+          status: 'scheduled',
+          kitchenStatus: 'scheduled',
+          date: '2099-05-05',
+          mealType: 'lunch',
+          deliveryAddressId: 'addr-a',
+          zoneId: 'zone-1',
+          kitchenId: 'kitchen-1',
+          deliveryPartnerId: DELIVERY_UID,
+        });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      // 1. Arbitrary deliveryPartnerId
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-routing-a'), {
+        deliveryAddressId: 'addr-a',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: DELIVERY_B_UID,
+        updatedAt: new Date(),
+      }));
+      // 2. Mismatched kitchenId
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-routing-a'), {
+        deliveryAddressId: 'addr-a',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-fake',
+        deliveryPartnerId: null,
+        updatedAt: new Date(),
+      }));
+      // 3. Another customer's address
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-routing-a'), {
+        deliveryAddressId: 'addr-b',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: null,
+        updatedAt: new Date(),
+      }));
+      // 4. Valid routing update preserving deliveryPartnerId succeeds
+      await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-routing-a'), {
+        deliveryAddressId: 'addr-a',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: DELIVERY_UID,
+        updatedAt: new Date(),
+      }));
+    });
+
+    it('ALLOW/DENY: Customer selectedOptionId update on order validates mealPlans slot options', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'mealPlans', 'plan-opt'), {
+          id: 'plan-opt',
+          optionIds: ['opt-l1', 'opt-l2', 'opt-d1'],
+          lunchOptionIds: ['opt-l1', 'opt-l2'],
+          dinnerOptionIds: ['opt-d1'],
+        });
+        await setDoc(doc(db, 'subscriptions', 'sub-opt'), {
+          customerId: CUSTOMER_A_UID,
+          planId: 'plan-opt',
+          status: 'active',
+        });
+        await setDoc(doc(db, 'orders', 'ord-opt-a'), {
+          customerId: CUSTOMER_A_UID,
+          subscriptionId: 'sub-opt',
+          status: 'scheduled',
+          kitchenStatus: 'scheduled',
+          date: '2099-05-05',
+          mealType: 'lunch',
+          selectedOptionId: 'opt-l1',
+          price: 85,
+        });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      // Dinner option on a lunch order -> DENY
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-opt-a'), {
+        selectedOptionId: 'opt-d1',
+        mealName: 'Dinner Option',
+        itemsLabel: 'Subscription - lunch (Dinner Option)',
+        updatedAt: new Date(),
+      }));
+      // Valid lunch option -> ALLOW
+      await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-opt-a'), {
+        selectedOptionId: 'opt-l2',
+        mealName: 'Lunch Option 2',
+        itemsLabel: 'Subscription - lunch (Lunch Option 2)',
+        updatedAt: new Date(),
+      }));
+    });
+
+    it('ALLOW/DENY: Feedback creation supports UI fields and blocks tampering', async () => {
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertSucceeds(setDoc(doc(custDb, 'feedback', 'fb-valid'), {
+        customerId: CUSTOMER_A_UID,
+        category: 'food_quality',
+        message: 'Rice was slightly cold today.',
+        status: 'new',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+
+      // Non-new status -> DENY
+      await assertFails(setDoc(doc(custDb, 'feedback', 'fb-bad-status'), {
+        customerId: CUSTOMER_A_UID,
+        category: 'food_quality',
+        message: 'Trying to mark resolved',
+        status: 'resolved',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+
+      // Invalid category -> DENY
+      await assertFails(setDoc(doc(custDb, 'feedback', 'fb-bad-cat'), {
+        customerId: CUSTOMER_A_UID,
+        category: 'hacked_cat',
+        message: 'Invalid category',
+        status: 'new',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+
+      // Oversized message (> 2000 chars) -> DENY
+      await assertFails(setDoc(doc(custDb, 'feedback', 'fb-long'), {
+        customerId: CUSTOMER_A_UID,
+        category: 'other',
+        message: 'x'.repeat(2001),
+        status: 'new',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+    });
+
+    it('DENY: Deactivated customer cannot create feedback, orders, or update profile', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'users', CUSTOMER_A_UID), { isActive: false });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(setDoc(doc(custDb, 'feedback', 'fb-inactive'), {
+        customerId: CUSTOMER_A_UID,
+        category: 'other',
+        message: 'Deactivated user feedback',
+        status: 'new',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+      await assertFails(updateDoc(doc(custDb, 'users', CUSTOMER_A_UID), {
+        fullName: 'Reactivated',
+        updatedAt: new Date(),
+      }));
+      await assertFails(updateDoc(doc(custDb, 'orders', 'order-a'), {
+        status: 'cancelled',
+        updatedAt: new Date(),
+      }));
+    });
+
+    it('DENY: Unassigned customer cannot read delivery partner PII; assigned customer can', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'users', CUSTOMER_A_UID), {
+          deliveryPartnerId: DELIVERY_UID,
+        });
+      });
+
+      const custADb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      // Unassigned partner B -> DENY
+      await assertFails(getDoc(doc(custADb, 'users', DELIVERY_B_UID)));
+      // Assigned partner -> ALLOW
+      await assertSucceeds(getDoc(doc(custADb, 'users', DELIVERY_UID)));
+    });
+
+    it('DENY: Customer cannot modify emailVerified/passwordCreated on profile update', async () => {
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(updateDoc(doc(custDb, 'users', CUSTOMER_A_UID), {
+        emailVerified: true,
+        updatedAt: new Date(),
+      }));
+      await assertFails(updateDoc(doc(custDb, 'users', CUSTOMER_A_UID), {
+        passwordCreated: true,
+        updatedAt: new Date(),
+      }));
+    });
+
+    it('DENY: Customer and other driver cannot read driverSessions; owner driver & admin/accounts can', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID), {
+          id: DELIVERY_UID,
+          date: '2025-01-15',
+          status: 'in_progress',
+        });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      const driverBDb = env.authenticatedContext(DELIVERY_B_UID).firestore();
+      const driverADb = env.authenticatedContext(DELIVERY_UID).firestore();
+      const accountsDb = env.authenticatedContext(ACCOUNTS_UID).firestore();
+
+      await assertFails(getDoc(doc(custDb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
+      await assertFails(getDoc(doc(driverBDb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
+      await assertSucceeds(getDoc(doc(driverADb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
+      await assertSucceeds(getDoc(doc(accountsDb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
+    });
+
+    it('DENY: Customer with existing displayId cannot spam settings/userCounters increments', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'users', CUSTOMER_A_UID), { displayId: 'MP-001' });
+        await setDoc(doc(ctx.firestore(), 'settings', 'userCounters'), { customer: 1 });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(updateDoc(doc(custDb, 'settings', 'userCounters'), { customer: 2 }));
+    });
+
+    it('DENY: Customer cannot log arbitrary auditLog action or system role', async () => {
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(addDoc(collection(custDb, 'auditLogs'), {
+        performedBy: CUSTOMER_A_UID,
+        performedByRole: 'customer',
+        action: 'arbitrary_unlisted_action',
+        entityType: 'order',
+        entityId: 'order-a',
+        timestamp: new Date(),
+      }));
+      await assertFails(addDoc(collection(custDb, 'auditLogs'), {
+        performedBy: CUSTOMER_A_UID,
+        performedByRole: 'system',
+        action: 'meal_cancelled',
+        entityType: 'order',
+        entityId: 'order-a',
+        timestamp: new Date(),
+      }));
     });
   });
 });

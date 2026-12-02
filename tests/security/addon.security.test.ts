@@ -578,4 +578,192 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       })
     );
   });
+
+  it('DENY: Customer cannot create add-on with mismatched mealQuantity or inapplicable mealType', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    const batch1 = writeBatch(db);
+    batch1.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_mismatch`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_mismatch`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_paneer',
+      addonName: 'Paneer Add-on',
+      addonQuantity: 1,
+      mealQuantity: 5,
+      addonUnitPrice: 40,
+      price: 40,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv_addon_mismatch',
+      createdAt: new Date(),
+    });
+    batch1.set(doc(db, 'invoices', 'inv_addon_mismatch'), {
+      id: 'inv_addon_mismatch',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      lineItems: [{ description: 'Paneer', amount: 40 }],
+      subtotal: 40,
+      totalAmount: 40,
+      currency: 'INR',
+      status: 'issued',
+      createdAt: new Date(),
+    });
+    await assertFails(batch1.commit());
+
+    const batch2 = writeBatch(db);
+    batch2.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_vada`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_vada`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_vada', // breakfast-only add-on on lunch!
+      addonName: 'Medu Vada',
+      addonQuantity: 1,
+      addonUnitPrice: 25,
+      price: 25,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv_addon_vada_bad_slot',
+      createdAt: new Date(),
+    });
+    batch2.set(doc(db, 'invoices', 'inv_addon_vada_bad_slot'), {
+      id: 'inv_addon_vada_bad_slot',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      lineItems: [{ description: 'Vada', amount: 25 }],
+      subtotal: 25,
+      totalAmount: 25,
+      currency: 'INR',
+      status: 'issued',
+      createdAt: new Date(),
+    });
+    await assertFails(batch2.commit());
+  });
+
+  it('DENY: Customer cannot forge confirmedRefunds, depositHeld, or non-list lineItems on invoice create', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertFails(
+      setDoc(doc(db, 'invoices', 'inv-forged-refund'), {
+        id: 'inv-forged-refund',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        totalAmount: 40,
+        subtotal: 40,
+        confirmedRefunds: 500,
+        currency: 'INR',
+        status: 'issued',
+        lineItems: [{ description: 'Paneer', amount: 40 }],
+        createdAt: new Date(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, 'invoices', 'inv-forged-deposit'), {
+        id: 'inv-forged-deposit',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        totalAmount: 40,
+        subtotal: 40,
+        depositHeld: 1000,
+        currency: 'INR',
+        status: 'issued',
+        lineItems: [{ description: 'Paneer', amount: 40 }],
+        createdAt: new Date(),
+      })
+    );
+    await assertFails(
+      setDoc(doc(db, 'invoices', 'inv-nonlist-items'), {
+        id: 'inv-nonlist-items',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        totalAmount: 40,
+        subtotal: 40,
+        currency: 'INR',
+        status: 'issued',
+        lineItems: { a: 1 },
+        createdAt: new Date(),
+      })
+    );
+  });
+
+  it('DENY: Customer cannot self-cancel isAddon order, while legacy order without isAddon can still be cancelled (M2)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(doc(adminDb, 'orders', 'addon-ord-1'), {
+        id: 'addon-ord-1',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        date: FUTURE_DATE,
+        mealType: 'lunch',
+        status: 'scheduled',
+        isAddon: true,
+        price: 40,
+      });
+      await setDoc(doc(adminDb, 'orders', 'legacy-ord-1'), {
+        id: 'legacy-ord-1',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        date: FUTURE_DATE,
+        mealType: 'lunch',
+        status: 'scheduled',
+        price: 100,
+      });
+    });
+
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertFails(
+      updateDoc(doc(db, 'orders', 'addon-ord-1'), {
+        status: 'cancelled',
+        updatedAt: new Date(),
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(db, 'orders', 'legacy-ord-1'), {
+        status: 'cancelled',
+        updatedAt: new Date(),
+      })
+    );
+  });
+
+  it('DENY: Customer cannot update open invoice with non-list lineItems or decreased subtotal (M6)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(doc(adminDb, 'invoices', 'inv-open-update'), {
+        id: 'inv-open-update',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        lineItems: [{ description: 'Item 1', amount: 40 }],
+        subtotal: 40,
+        totalAmount: 40,
+        status: 'issued',
+      });
+    });
+
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertFails(
+      updateDoc(doc(db, 'invoices', 'inv-open-update'), {
+        lineItems: { 0: { description: 'Item 1' }, 1: { description: 'Item 2' } },
+        subtotal: 80,
+        totalAmount: 80,
+        updatedAt: new Date(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(db, 'invoices', 'inv-open-update'), {
+        lineItems: [
+          { description: 'Item 1', amount: 40 },
+          { description: 'Item 2', amount: -10 },
+        ],
+        subtotal: 30,
+        totalAmount: 30,
+        updatedAt: new Date(),
+      })
+    );
+  });
 });

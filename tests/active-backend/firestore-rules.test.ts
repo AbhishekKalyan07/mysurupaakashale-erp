@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc } from '@firebase/firestore';
 
+if (process.env.CI === 'true' && !process.env.FIRESTORE_EMULATOR_HOST) {
+  throw new Error('FIRESTORE_EMULATOR_HOST must be set in CI to run firestore-rules integration tests.');
+}
 const withFirestoreEmulator = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
 
 withFirestoreEmulator('active Firestore RBAC rules', () => {
@@ -22,13 +25,13 @@ withFirestoreEmulator('active Firestore RBAC rules', () => {
       await Promise.all([
         setDoc(doc(database, 'users', 'admin'), { id: 'admin', role: 'admin' }),
         setDoc(doc(database, 'users', 'customer'), { id: 'customer', role: 'customer' }),
-        setDoc(doc(database, 'users', 'kitchen'), { id: 'kitchen', role: 'kitchen' }),
+        setDoc(doc(database, 'users', 'kitchen'), { id: 'kitchen', role: 'kitchen', kitchenId: 'kitchen_main' }),
         setDoc(doc(database, 'users', 'delivery'), { id: 'delivery', role: 'delivery_partner' }),
         setDoc(doc(database, 'users', 'accounts'), { id: 'accounts', role: 'accounts' }),
-        setDoc(doc(database, 'orders', 'customer-order'), { customerId: 'customer', deliveryPartnerId: 'delivery', status: 'scheduled', date: '2025-01-15' }),
-        setDoc(doc(database, 'orders', 'other-order'), { customerId: 'other', deliveryPartnerId: 'other-delivery', status: 'scheduled', date: '2025-01-15' }),
-        setDoc(doc(database, 'orders', 'delivery-order'), { customerId: 'customer', deliveryPartnerId: 'delivery', status: 'ready_for_pickup', date: '2025-01-15' }),
-        setDoc(doc(database, 'orders', 'other-delivery-order'), { customerId: 'other', deliveryPartnerId: 'other-delivery', status: 'ready_for_pickup', date: '2025-01-15' }),
+        setDoc(doc(database, 'orders', 'customer-order'), { customerId: 'customer', deliveryPartnerId: 'delivery', kitchenId: 'kitchen_main', status: 'scheduled', date: '2025-01-15' }),
+        setDoc(doc(database, 'orders', 'other-order'), { customerId: 'other', deliveryPartnerId: 'other-delivery', kitchenId: 'kitchen_main', status: 'scheduled', date: '2025-01-15' }),
+        setDoc(doc(database, 'orders', 'delivery-order'), { customerId: 'customer', deliveryPartnerId: 'delivery', kitchenId: 'kitchen_main', status: 'ready_for_pickup', date: '2025-01-15' }),
+        setDoc(doc(database, 'orders', 'other-delivery-order'), { customerId: 'other', deliveryPartnerId: 'other-delivery', kitchenId: 'kitchen_main', status: 'ready_for_pickup', date: '2025-01-15' }),
         setDoc(doc(database, 'payments', 'payment'), { customerId: 'customer', status: 'pending', amount: 100 }),
       ]);
     });
