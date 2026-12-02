@@ -410,14 +410,14 @@ describe("orderRepository", () => {
       ).rejects.toThrow("Order not found");
     });
 
-    it("synchronizes kitchenStatus to ready_for_pickup when advancing to a delivery status", async () => {
+    it("omits kitchenStatus when advancing to a delivery status", async () => {
       let capturedUpdate: any;
       vi.mocked(runTransaction).mockImplementationOnce(
         async (_db, updateFunction) => {
           const transaction = {
             get: vi.fn(async () => ({
               exists: () => true,
-              data: () => ({ status: "scheduled" }),
+              data: () => ({ status: "ready_for_pickup" }),
             })),
             set: vi.fn(),
             update: vi.fn((_ref, payload) => {
@@ -431,7 +431,7 @@ describe("orderRepository", () => {
       await orderRepository.updateWorkflow("ord-1", "picked_up");
       expect(capturedUpdate).toBeDefined();
       expect(capturedUpdate.status).toBe("picked_up");
-      expect(capturedUpdate.kitchenStatus).toBe("ready_for_pickup");
+      expect(capturedUpdate.kitchenStatus).toBeUndefined();
     });
 
     it("synchronizes kitchenStatus when advancing to a kitchen status", async () => {

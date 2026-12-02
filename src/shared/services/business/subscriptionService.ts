@@ -10,7 +10,7 @@ import {
   calculateSubscriptionEndDate,
 } from "@/shared/lib/date";
 import { subscriptionRepository } from "../firestore/subscriptionRepository";
-import { db } from "@/shared/lib/firebase";
+import { db, auth } from "@/shared/lib/firebase";
 import { settingsRepository } from "../firestore/settingsRepository";
 import { orderService } from "./orderService";
 import { pricingService } from "./pricingService";
@@ -114,7 +114,7 @@ class SubscriptionService {
 
     const subscriptionId = crypto.randomUUID();
     const settings = await settingsRepository.getBusinessSettings();
-    const depositAmount = settings?.pricing.securityDepositAmount || 1000;
+    const depositAmount = settings?.pricing?.securityDepositAmount ?? 1000;
 
     let finalPricingMatrix = pricingMatrixSnapshot;
     if (!finalPricingMatrix || Object.keys(finalPricingMatrix).length === 0) {
@@ -991,12 +991,17 @@ class SubscriptionService {
           })
           .catch(console.error);
 
-        // Adjust any issued/open invoice for paused orders
-        try {
-          const { billingService } = await import("./billingService");
-          await billingService.adjustInvoiceForCancelledOrders(cancelledOrders, subscription, actorUid);
-        } catch (invErr) {
-          console.warn("[subscriptionService] Failed to adjust invoice for paused orders:", invErr);
+        // Adjust any issued/open invoice for paused orders (staff/admin only; customers cannot decrease invoices in rules)
+        if (actorRole !== "customer") {
+          try {
+            const { billingService } = await import("./billingService");
+            await billingService.adjustInvoiceForCancelledOrders(cancelledOrders, subscription, actorUid);
+          } catch (invErr: any) {
+            if (invErr?.code === "permission-denied" || invErr?.message?.includes("PERMISSION_DENIED")) {
+              throw invErr;
+            }
+            console.warn("[subscriptionService] Failed to adjust invoice for paused orders:", invErr);
+          }
         }
       }
     } else {
@@ -1004,8 +1009,11 @@ class SubscriptionService {
     }
   }
 
-  /** Admin override of the customer's own resume action, clearing any schedules. */
-  async resumeSubscription(subscription: Subscription): Promise<void> {
+  /** Resume a paused subscription (or clear pause schedule). Only Admin callers trigger restoreOrdersForUnskipDay(..., true). */
+  async resumeSubscription(
+    subscription: Subscription,
+    options?: { isAdmin?: boolean },
+  ): Promise<void> {
     if (!subscription || !subscription.id) {
       throw new Error("Valid subscription object is required.");
     }
@@ -1016,13 +1024,31 @@ class SubscriptionService {
     ) {
       return; // Idempotency
     }
+    if (subscription.status !== "paused" && subscription.status !== "active") {
+      throw new Error(
+        `Cannot resume subscription with status '${subscription.status}'. Only paused subscriptions can be resumed.`,
+      );
+    }
     await subscriptionRepository.update(subscription.id, {
       status: "active",
       pauseStartDate: null,
       pauseEndDate: null,
     });
 
-    // When resuming, if today falls within subscription validity, restore today's cancelled orders and generate missing ones
+    // Customer self-resume updates subscription status only (customer flows queue unskipRequests
+    // and restore existing cancelled orders via generateMissing: false). Only admin/system
+    // callers invoke restoreOrdersForUnskipDay(..., true) to generate missing subscription orders.
+    const currentUid = auth?.currentUser?.uid;
+    const isCustomerSelfResume =
+      options?.isAdmin === false ||
+      (options?.isAdmin === undefined &&
+        Boolean(currentUid) &&
+        currentUid === subscription.customerId);
+    if (isCustomerSelfResume) {
+      return;
+    }
+
+    // When resuming as admin/system, if today falls within subscription validity, restore today's cancelled orders and generate missing ones
     const today = getTodayInTimezone();
     const isStarted = subscription.startDate <= today;
     const isNotEnded = !subscription.endDate || subscription.endDate >= today;

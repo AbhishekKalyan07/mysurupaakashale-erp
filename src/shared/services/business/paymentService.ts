@@ -5,7 +5,7 @@ import {
   serverTimestamp,
   where,
 } from "firebase/firestore";
-import { db } from "@/shared/lib/firebase";
+import { db, auth } from "@/shared/lib/firebase";
 import type { ManualPayment, SubmitPaymentInput } from "@/shared/types";
 import { parseFirestoreDate } from "@/shared/utils/dateUtils";
 import { paymentRepository } from "../firestore/paymentRepository";
@@ -35,8 +35,9 @@ class PaymentService {
     const billingMonth = input.billingMonth ?? getTodayInTimezone().slice(0, 7); // fallback: "YYYY-MM"
 
     let customerDisplayId: string | undefined;
+    let customerSnap: any = null;
     try {
-      const customerSnap = await userRepository.getById(customerId);
+      customerSnap = await userRepository.getById(customerId);
       if (customerSnap?.displayId) {
         customerDisplayId = customerSnap.displayId;
       }
@@ -106,18 +107,27 @@ class PaymentService {
       console.error("Failed to send customer payment submitted notification", err);
     }
 
-    // Best-effort notify admins
+    // Best-effort notify admins (only when caller is admin/accounts; customers cannot list /users)
     try {
-      const admins = await userRepository.list(where("role", "==", "admin"));
-      const adminIds = admins.map((a) => a.id);
-      if (adminIds.length > 0) {
-        await notifyPaymentSubmitted(
-          customerId,
-          displayName,
-          paymentId,
-          input.amount,
-          adminIds,
-        );
+      const callerUid = auth?.currentUser?.uid;
+      const callerProfile =
+        callerUid && callerUid === customerId
+          ? customerSnap
+          : callerUid
+            ? await userRepository.getById(callerUid).catch(() => null)
+            : null;
+      if (callerProfile?.role === "admin" || callerProfile?.role === "accounts") {
+        const admins = await userRepository.list(where("role", "==", "admin"));
+        const adminIds = admins.map((a) => a.id);
+        if (adminIds.length > 0) {
+          await notifyPaymentSubmitted(
+            customerId,
+            displayName,
+            paymentId,
+            input.amount,
+            adminIds,
+          );
+        }
       }
     } catch {
       // Non-blocking: customers cannot list other users under privacy security rules.
@@ -381,7 +391,7 @@ class PaymentService {
         (payment as any)._invoiceTotalAmount = invTotal;
         (payment as any)._invoicePaidAmount = newPaidAmount;
         (payment as any)._invoiceRemainingBalance = Math.max(0, invTotal - newPaidAmount);
-      } else if (!matchingInvoiceSnap?.exists()) {
+      } else if (!matchingInvoiceSnap?.exists() && !isDeposit) {
         // Only create receipt invoice if no matching invoice exists and it's not a security deposit
         const invoiceId = crypto.randomUUID();
         const invoiceRef = doc(db, "invoices", invoiceId);
@@ -617,6 +627,11 @@ class PaymentService {
       if (!paymentSnap.exists()) throw new Error("Payment not found");
 
       const payment = paymentSnap.data() as ManualPayment;
+      if (payment.status !== "pending") {
+        throw new Error(
+          `Cannot reject payment with status ${payment.status}. Only pending payments can be rejected.`,
+        );
+      }
       capturedPayment = payment;
 
       t.update(paymentRef, {

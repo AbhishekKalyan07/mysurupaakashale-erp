@@ -1448,5 +1448,74 @@ describe("orderService", () => {
         }),
       );
     });
+
+    it("ignores existing isAddon orders when checking whether regular meal order exists", async () => {
+      const { mealPlanRepository } = await import("../../firestore/mealPlanRepository");
+      const { userRepository } = await import("../../firestore/userRepository");
+      const { deliveryZoneRepository } = await import("../../firestore/deliveryZoneRepository");
+      const { orderRepository } = await import("../../firestore/orderRepository");
+      const { runTransaction } = await import("firebase/firestore");
+
+      vi.spyOn(mealPlanRepository, "list").mockResolvedValue([
+        {
+          id: "plan1",
+          mealSlots: [{ mealType: "lunch", options: [{ id: "opt1", label: "Meal" }] }],
+        },
+      ] as any);
+      vi.spyOn(userRepository, "getById").mockResolvedValue({
+        id: "c1",
+        name: "Customer One",
+        addresses: [
+          { id: "a1", isDefault: true, pincode: "570001", line1: "Street", city: "Mysuru" },
+        ],
+        defaultAddressId: "a1",
+      } as any);
+      vi.spyOn(deliveryZoneRepository, "list").mockResolvedValue([
+        { id: "z1", name: "Zone 1", pincodes: ["570001"], kitchenId: "k1" },
+      ] as any);
+      vi.spyOn(userRepository, "list").mockResolvedValue([
+        { id: "p1", role: "delivery_partner", isActive: true, zoneIds: ["z1"], shifts: ["lunch"] },
+      ] as any);
+      vi.spyOn(orderRepository, "list").mockResolvedValue([
+        {
+          id: "addon_sub1_2026-08-01_lunch_item1",
+          subscriptionId: "sub1",
+          customerId: "c1",
+          mealType: "lunch",
+          date: "2026-08-01",
+          status: "delivered",
+          isAddon: true,
+        } as any,
+      ]);
+
+      const mockSet = vi.fn();
+      vi.mocked(runTransaction).mockImplementationOnce(async (_db, callback) => {
+        const mockTxn = {
+          get: vi.fn().mockResolvedValue({ exists: () => false }),
+          set: mockSet,
+          update: vi.fn(),
+          delete: vi.fn(),
+        };
+        return await callback(mockTxn as any);
+      });
+
+      const sub: any = {
+        id: "sub1",
+        customerId: "c1",
+        planId: "plan1",
+        mealPreferences: [{ mealType: "lunch", optionId: "opt1" }],
+      };
+
+      await orderService.generateOrdersForSubscription(sub, "2026-08-01", ["lunch"]);
+
+      expect(mockSet).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "ord_sub1_2026-08-01_lunch" }),
+        expect.objectContaining({
+          id: "ord_sub1_2026-08-01_lunch",
+          customerId: "c1",
+          mealType: "lunch",
+        }),
+      );
+    });
   });
 });

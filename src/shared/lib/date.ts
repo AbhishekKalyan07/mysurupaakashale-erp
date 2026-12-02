@@ -77,8 +77,12 @@ export const isSundayInTimezone = (
 };
 
 /**
- * Calculates subscription end date based on delivery days (weekly: 5 days, monthly: 25 days),
- * skipping Sundays in Asia/Kolkata timezone.
+ * Calculates the INITIAL subscription end date based on delivery days (weekly: 5 non-Sunday days,
+ * monthly: 25 non-Sunday days), skipping Sundays in Asia/Kolkata timezone.
+ *
+ * Note: Initial signup/creation uses this delivery-day count (`subscriptionService.ts` / `AdminCreateSubscriptionModal`),
+ * whereas subsequent auto-renewals in `BillingService.computeNextPeriod` align `monthly` renewals to calendar month-end
+ * and `weekly` renewals to 7 active delivery days (+6 non-Sundays from `nextStart`).
  */
 export const calculateSubscriptionEndDate = (
   start: string,

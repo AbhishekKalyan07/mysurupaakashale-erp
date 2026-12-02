@@ -590,4 +590,27 @@ describe("Phase D.3 — removeTodayMeal Comprehensive Verification Suite", () =>
       expect.anything(),
     );
   });
+
+  // Z. Reject cancelling add-on orders (M2)
+  it("Z. rejects cancelling an add-on order via removeTodayMeal", async () => {
+    inMemoryOrders.clear();
+    inMemoryOrders.set("addon_sub-1_2026-08-01_lunch_addon_paneer", {
+      id: "addon_sub-1_2026-08-01_lunch_addon_paneer",
+      subscriptionId: "sub-1",
+      customerId: "cust-1",
+      mealType: "lunch",
+      date: TODAY,
+      status: "scheduled",
+      isAddon: true,
+      price: 40,
+    } as any);
+
+    await expect(
+      orderService.removeTodayMeal("sub-1", "lunch", TIME_LUNCH_BEFORE),
+    ).rejects.toThrow("Add-on orders cannot be cancelled once placed.");
+
+    expect(
+      inMemoryOrders.get("addon_sub-1_2026-08-01_lunch_addon_paneer")?.status,
+    ).toBe("scheduled");
+  });
 });

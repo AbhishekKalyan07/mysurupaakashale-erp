@@ -17,6 +17,9 @@ import {
   persistentLocalCache,
   memoryLocalCache,
   connectFirestoreEmulator,
+  terminate,
+  clearIndexedDbPersistence,
+  setLogLevel,
   type Firestore,
 } from "firebase/firestore";
 import {
@@ -309,35 +312,108 @@ if (typeof globalThis.window !== "undefined") {
 
 import { persistentSingleTabManager } from "firebase/firestore";
 
-export const db: Firestore = initializeFirestore(
-  firebaseApp,
+const isUsingMemoryCache =
   useEmulators ||
-    import.meta.env.MODE === "test" ||
-    typeof globalThis.window === "undefined"
-    ? {
-        // In emulator/E2E/Node mode:
-        // 1. Use in-memory cache (no IndexedDB overhead or multi-tab locking).
-        // 2. Force HTTP long-polling instead of WebChannel/WebSocket.
-        //    Playwright's headless Chromium consistently fails the WebChannel
-        //    'Listen' stream on first connect (Name/Message: undefined),
-        //    causing the Firestore subscription to never fire. Long-polling uses
-        //    plain HTTP requests which work reliably in headless environments.
-        localCache: memoryLocalCache(),
-        experimentalForceLongPolling: true,
-        ignoreUndefinedProperties: true,
-      }
-    : {
-        // Use singleTabManager instead of multipleTabManager.
-        // iOS Safari/PWAs have a severe bug where multipleTabManager freezes for 10-20s
-        // trying to acquire locks when the app is foregrounded after a day.
-        localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: false }),
-        }),
-        ignoreUndefinedProperties: true,
-      },
-);
+  import.meta.env.MODE === "test" ||
+  typeof globalThis.window === "undefined";
 
-import { setLogLevel } from "firebase/firestore";
+function createFirestoreInstance(): Firestore {
+  return initializeFirestore(
+    firebaseApp,
+    isUsingMemoryCache
+      ? {
+          // In emulator/E2E/Node mode:
+          // 1. Use in-memory cache (no IndexedDB overhead or multi-tab locking).
+          // 2. Force HTTP long-polling instead of WebChannel/WebSocket.
+          //    Playwright's headless Chromium consistently fails the WebChannel
+          //    'Listen' stream on first connect (Name/Message: undefined),
+          //    causing the Firestore subscription to never fire. Long-polling uses
+          //    plain HTTP requests which work reliably in headless environments.
+          localCache: memoryLocalCache(),
+          experimentalForceLongPolling: true,
+          ignoreUndefinedProperties: true,
+        }
+      : {
+          // Use singleTabManager instead of multipleTabManager.
+          // iOS Safari/PWAs have a severe bug where multipleTabManager freezes for 10-20s
+          // trying to acquire locks when the app is foregrounded after a day.
+          localCache: persistentLocalCache({
+            tabManager: persistentSingleTabManager({ forceOwnership: false }),
+          }),
+          ignoreUndefinedProperties: true,
+        },
+  );
+}
+
+export let db: Firestore = createFirestoreInstance();
+let persistenceClearInFlight: Promise<boolean> | null = null;
+const PERSISTENCE_CLEAR_TIMEOUT_MS = 3000;
+
+function withPersistenceTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<T | void> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timerId = setTimeout(() => {
+      console.warn(`[firebase] ${label} timed out after ${ms}ms.`);
+      resolve();
+    }, ms);
+  });
+  return Promise.race([
+    promise.finally(() => {
+      if (timerId !== undefined) clearTimeout(timerId);
+    }),
+    timeoutPromise,
+  ]);
+}
+
+/**
+ * Terminates the active persistent Firestore client and wipes its IndexedDB cache
+ * on sign-out or user switch so stale offline data is never exposed to a later user.
+ * Returns true if an active persistent client was terminated (requiring a fresh page
+ * load for repository singletons to re-bind).
+ */
+export async function clearFirestorePersistence(): Promise<boolean> {
+  if (isUsingMemoryCache || typeof indexedDB === "undefined") {
+    return false;
+  }
+  if (persistenceClearInFlight) {
+    return persistenceClearInFlight;
+  }
+  persistenceClearInFlight = (async () => {
+    const targetDb = db;
+    try {
+      await withPersistenceTimeout(
+        terminate(targetDb),
+        PERSISTENCE_CLEAR_TIMEOUT_MS,
+        "Firestore terminate",
+      );
+    } catch (err) {
+      console.warn("[firebase] Firestore terminate warning:", err);
+    }
+    try {
+      await withPersistenceTimeout(
+        clearIndexedDbPersistence(targetDb),
+        PERSISTENCE_CLEAR_TIMEOUT_MS,
+        "clearIndexedDbPersistence",
+      );
+    } catch (err) {
+      console.warn("[firebase] Failed to clear Firestore IndexedDB persistence:", err);
+    }
+    try {
+      db = createFirestoreInstance();
+    } catch {
+      // Fallback if re-init is deferred until page reload
+    }
+    return true;
+  })().finally(() => {
+    persistenceClearInFlight = null;
+  });
+  return persistenceClearInFlight;
+}
+
 if (useEmulators) {
   setLogLevel("debug");
 }

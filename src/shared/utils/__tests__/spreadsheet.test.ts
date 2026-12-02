@@ -9,9 +9,11 @@ describe('sanitizeSpreadsheetValue', () => {
     expect(sanitizeSpreadsheetValue('@example')).toBe("'@example");
   });
 
-  it('neutralizes prefixes even with leading whitespace', () => {
+  it('neutralizes prefixes even with leading whitespace or tab/CR', () => {
     expect(sanitizeSpreadsheetValue(' =SUM(1,1)')).toBe("' =SUM(1,1)");
     expect(sanitizeSpreadsheetValue('\t+123')).toBe("'\t+123");
+    expect(sanitizeSpreadsheetValue('\tcmd')).toBe("'\tcmd");
+    expect(sanitizeSpreadsheetValue('\rcmd')).toBe("'\rcmd");
     expect(sanitizeSpreadsheetValue('  @example')).toBe("'  @example");
   });
 

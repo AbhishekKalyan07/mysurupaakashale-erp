@@ -260,6 +260,7 @@ class BillingService {
       if (reason === "cancelled") {
         await runTransaction(db, async (txn) => {
           const subRef = doc(db, "subscriptions", subscription.id);
+          await txn.get(subRef);
           txn.update(subRef, {
             lastBilledDate: effectiveEndDate,
             lastInvoiceId: invoiceId,
@@ -272,6 +273,7 @@ class BillingService {
       // Perform renewal (or expiry) irrespective of invoice payment status
       await runTransaction(db, async (txn) => {
         const subRef = doc(db, "subscriptions", subscription.id);
+        await txn.get(subRef);
         if (subscription.autoRenew !== false) {
           const { nextStart, nextEnd } = computeNextPeriod();
           txn.update(subRef, {
@@ -313,6 +315,34 @@ class BillingService {
         o.date <= effectiveEndDate,
     );
 
+    // Pre-check any separate add-on invoices so mid-cycle add-ons billed on inv_addon_*
+    // are never double-billed at cycle end unless their separate invoice was voided/cancelled.
+    const separateInvoiceValidMap = new Map<string, boolean>();
+    const separateAddonInvoiceIds = Array.from(
+      new Set(
+        billableOrders
+          .filter((o) => o.isAddon && o.invoiceId && o.invoiceId !== invoiceId)
+          .map((o) => o.invoiceId as string),
+      ),
+    );
+    await Promise.all(
+      separateAddonInvoiceIds.map(async (sepInvId) => {
+        try {
+          const sepSnap = await getDoc(doc(db, "invoices", sepInvId));
+          if (sepSnap?.exists?.()) {
+            const sepData = sepSnap.data() as any;
+            const isValid =
+              sepData?.status !== "void" && sepData?.status !== "cancelled";
+            separateInvoiceValidMap.set(sepInvId, isValid);
+          } else {
+            separateInvoiceValidMap.set(sepInvId, false);
+          }
+        } catch {
+          separateInvoiceValidMap.set(sepInvId, false);
+        }
+      }),
+    );
+
     // Group by date
     const ordersByDate = new Map<string, typeof billableOrders>();
     billableOrders.forEach((o) => {
@@ -324,15 +354,18 @@ class BillingService {
     let addonTotal = 0;
     const allAddonOrders: typeof billableOrders = [];
 
-    for (const [_, dailyOrders] of Array.from(ordersByDate.entries())) {
+    for (const [date, dailyOrders] of Array.from(ordersByDate.entries())) {
       const standardOrders = dailyOrders.filter((o) => !o.isAddon);
       const addonOrders = dailyOrders.filter((o) => o.isAddon);
 
-      // De-duplicate add-on orders by order.id to prevent duplicate billing on retried delivery confirmations
+      // De-duplicate add-on orders by order.id and exclude add-ons already billed on a non-voided separate invoice
       const seenAddonOrderIds = new Set<string>();
       addonOrders.forEach((ao) => {
         if (ao.id && seenAddonOrderIds.has(ao.id)) return;
         if (ao.id) seenAddonOrderIds.add(ao.id);
+        if (ao.invoiceId && ao.invoiceId !== invoiceId && separateInvoiceValidMap.get(ao.invoiceId)) {
+          return;
+        }
         addonTotal += ao.price || 0;
         allAddonOrders.push(ao);
       });
@@ -368,10 +401,17 @@ class BillingService {
       }
 
       if (key) {
+        const dailyQuantity =
+          uniqueStandardOrders.find(
+            (o) => typeof o.mealQuantity === "number" && o.mealQuantity > 0,
+          )?.mealQuantity ??
+          subscription.quantity ??
+          1;
         standardTotal += pricingService.calculateAggregatedAmount(
           subscription,
           key,
-          subscription.quantity || 1,
+          dailyQuantity,
+          date,
         );
       }
     }
@@ -413,8 +453,22 @@ class BillingService {
 
       // 5. Scoped cycle attribution without guessing
       let isEligible = false;
+      const spansTwoCalendarMonths =
+        cycleStartDate.slice(0, 7) !== effectiveEndDate.slice(0, 7);
       if (subscription.billingCycle === "monthly") {
-        if (p.billingMonth) {
+        if (spansTwoCalendarMonths) {
+          if (p.paymentDate) {
+            isEligible =
+              p.paymentDate >= cycleStartDate &&
+              p.paymentDate <= effectiveEndDate;
+          } else if (p.billingMonth) {
+            isEligible =
+              p.billingMonth === cycleBillingMonth ||
+              p.billingMonth === effectiveEndDate.slice(0, 7);
+          } else {
+            isEligible = false;
+          }
+        } else if (p.billingMonth) {
           isEligible = p.billingMonth === cycleBillingMonth;
         } else if (p.paymentDate) {
           isEligible =
@@ -485,6 +539,8 @@ class BillingService {
         );
         return; // Idempotent block
       }
+      const subRef = doc(db, "subscriptions", subscription.id);
+      await txn.get(subRef);
 
       // Consumption-Based Billing (Phase 6B & 6E - Option A):
       // Meal charges are billed strictly after delivery. Wallet credit is eliminated for meal billing.
@@ -538,13 +594,13 @@ class BillingService {
         paidAt: isSettled ? (serverTimestamp() as unknown as Timestamp) : null,
         paymentId: isSettled && verifiedUsagePayments.length > 0 ? verifiedUsagePayments[0].id : null,
         createdAt: serverTimestamp() as unknown as Timestamp,
+        updatedAt: serverTimestamp() as unknown as Timestamp,
       });
 
       // Under Phase 6B, wallet credit is eliminated for meal billing:
       // No creditApplied or cycle_credit ledger entries are generated, and user creditBalance is untouched.
 
       // 2. Auto-renew or Expire (record billing metadata if cancelled)
-      const subRef = doc(db, "subscriptions", subscription.id);
       if (reason === "cancelled") {
         txn.update(subRef, {
           lastBilledDate: effectiveEndDate,
@@ -666,6 +722,7 @@ class BillingService {
         const customerInvoices = await accountsRepository.getInvoicesByCustomerId(subscription.customerId);
         const openInv = customerInvoices.find(
           (inv) =>
+            !inv.id?.startsWith("inv_addon_") &&
             (inv.subscriptionId === subscription.id || !inv.subscriptionId) &&
             (inv.status === "issued" || inv.status === "draft" || inv.status === "overdue" || inv.status === "paid"),
         );
@@ -792,12 +849,22 @@ class BillingService {
 
     if (finalDeducted > 0) {
       try {
+        const { auth } = await import("@/shared/lib/firebase");
         const { auditRepository } = await import("../firestore/auditRepository");
+        const callerUid = auth?.currentUser?.uid;
+        const effectiveActorUid =
+          callerUid && callerUid !== "system" ? callerUid : actorUid;
+        const effectiveActorRole =
+          callerUid && callerUid !== "system"
+            ? callerUid === subscription.customerId
+              ? "customer"
+              : "system"
+            : "system";
         await auditRepository.logAction(
           "invoice_adjusted_for_cancellation",
-          actorUid,
-          "system",
-          "BillingService",
+          effectiveActorUid,
+          effectiveActorRole,
+          effectiveActorRole === "customer" ? "Customer" : "BillingService",
           targetInvoice.id,
           "invoice",
           {

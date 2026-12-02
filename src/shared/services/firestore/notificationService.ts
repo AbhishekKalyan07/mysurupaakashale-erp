@@ -688,28 +688,34 @@ export async function dispatchOperationalCancellationNotifications(
     }
   }
 
-  // 2. Best-effort notify admins
-  try {
-    const { userRepository } = await import(
-      "@/shared/services/firestore/userRepository"
-    );
-    const { where } = await import("firebase/firestore");
-    const admins = await userRepository.list(where("role", "==", "admin"));
-    const adminIds = admins.map((a) => a.id);
-    for (const order of todaysOrders) {
-      await Promise.all(
-        adminIds.map((adminId) =>
-          notifyMealCancelledToAdmin(adminId, order, reason).catch((err) => {
-            console.error(
-              `[notificationService] Failed to notify admin ${adminId}:`,
-              err,
-            );
-          }),
-        ),
+  // 2. Best-effort notify admins (only in admin/accounts/system contexts; customers cannot list /users)
+  const canListAdmins =
+    _actor?.role === "admin" ||
+    _actor?.role === "accounts" ||
+    _actor?.role === "system";
+  if (canListAdmins) {
+    try {
+      const { userRepository } = await import(
+        "@/shared/services/firestore/userRepository"
       );
+      const { where } = await import("firebase/firestore");
+      const admins = await userRepository.list(where("role", "==", "admin"));
+      const adminIds = admins.map((a) => a.id);
+      for (const order of todaysOrders) {
+        await Promise.all(
+          adminIds.map((adminId) =>
+            notifyMealCancelledToAdmin(adminId, order, reason).catch((err) => {
+              console.error(
+                `[notificationService] Failed to notify admin ${adminId}:`,
+                err,
+              );
+            }),
+          ),
+        );
+      }
+    } catch {
+      // Non-blocking: customers cannot list other users under privacy security rules
     }
-  } catch {
-    // Non-blocking: customers cannot list other users under privacy security rules
   }
 }
 

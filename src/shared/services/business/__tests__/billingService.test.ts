@@ -671,5 +671,122 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
       billingService.processSubscriptionEnd(subNoEnd as any, "2026-08-01"),
     ).resolves.not.toThrow();
   });
+
+  it("excludes add-on orders already billed on a non-voided inv_addon_* invoice while billing voided add-ons and standard meals", async () => {
+    const sub = {
+      id: "sub-addon-guard",
+      customerId: "cust-ag",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-08-01",
+      endDate: "2026-08-31",
+      billingCycle: "monthly",
+      autoRenew: true,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 85 },
+    } as any;
+
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([
+      {
+        id: "ord-meal-1",
+        subscriptionId: "sub-addon-guard",
+        date: "2026-08-10",
+        mealType: "lunch",
+        mealQuantity: 2,
+        status: "delivered",
+        isAddon: false,
+        price: 85,
+      },
+      {
+        id: "ord-addon-billed",
+        subscriptionId: "sub-addon-guard",
+        date: "2026-08-10",
+        mealType: "lunch",
+        status: "delivered",
+        isAddon: true,
+        price: 40,
+        invoiceId: "inv_addon_sub-addon-guard_2026-08-31",
+      },
+      {
+        id: "ord-addon-void",
+        subscriptionId: "sub-addon-guard",
+        date: "2026-08-11",
+        mealType: "lunch",
+        status: "delivered",
+        isAddon: true,
+        price: 35,
+        invoiceId: "inv_addon_voided_1",
+      },
+    ] as any);
+
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockImplementation(async (ref: any) => {
+      if (ref?.id === "inv_addon_sub-addon-guard_2026-08-31") {
+        return { exists: () => true, data: () => ({ status: "issued" }) } as any;
+      }
+      if (ref?.id === "inv_addon_voided_1") {
+        return { exists: () => true, data: () => ({ status: "void" }) } as any;
+      }
+      return { exists: () => false } as any;
+    });
+    vi.mocked(runTransaction).mockClear();
+
+    await billingService.processSubscriptionEnd(sub, "2026-09-01");
+
+    const txn = await vi.mocked(runTransaction).mock.results[0].value;
+    expect(txn.set).toHaveBeenCalled();
+    const invPayload = txn.set.mock.calls[0][1] as any;
+    // Standard meal with order.mealQuantity=2 -> 85 * 2 = 170; billed add-on (40) excluded; voided-invoice add-on (35) included => 205
+    expect(invPayload.totalAmount).toBe(205);
+    expect(invPayload.updatedAt).toBe("MOCK_TIMESTAMP");
+  });
+
+  it("matches payments by paymentDate window for mid-month monthly cycles spanning two calendar months", async () => {
+    const { paymentRepository } = await import("@/shared/services/firestore/paymentRepository");
+    const sub = {
+      id: "sub-mid-cycle",
+      customerId: "cust-mc",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-08-15",
+      endDate: "2026-09-15",
+      billingCycle: "monthly",
+      autoRenew: true,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 100 },
+    } as any;
+
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([
+      {
+        id: "ord-mc-1",
+        subscriptionId: "sub-mid-cycle",
+        date: "2026-09-01",
+        mealType: "lunch",
+        status: "delivered",
+      },
+    ] as any);
+    vi.mocked(paymentRepository.getByCustomerId).mockResolvedValue([
+      {
+        id: "pay-mc-sep",
+        subscriptionId: "sub-mid-cycle",
+        status: "verified",
+        purpose: "usage",
+        amount: 100,
+        paymentDate: "2026-09-02",
+        billingMonth: "2026-09",
+      } as any,
+    ]);
+
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+    vi.mocked(runTransaction).mockClear();
+
+    await billingService.processSubscriptionEnd(sub, "2026-09-16");
+
+    const txn = await vi.mocked(runTransaction).mock.results[0].value;
+    const invPayload = txn.set.mock.calls[0][1] as any;
+    expect(invPayload.collectedAmount).toBe(100);
+    expect(invPayload.status).toBe("paid");
+  });
 });
 

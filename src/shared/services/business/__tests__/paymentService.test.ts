@@ -59,6 +59,39 @@ describe("paymentService", () => {
         }),
       );
     });
+
+    it("skips admin /users listing query when caller is a customer", async () => {
+      vi.spyOn(paymentRepository, "create").mockResolvedValue("pay-cust");
+      const listSpy = vi.spyOn(userRepository, "list").mockResolvedValue([]);
+      vi.spyOn(userRepository, "getById").mockResolvedValue({
+        id: "c1",
+        role: "customer",
+        displayId: "CUST-1",
+      } as any);
+      vi.spyOn(auditRepository, "logAction").mockResolvedValue({} as any);
+
+      const { auth } = await import("@/shared/lib/firebase");
+      const origUser = (auth as any).currentUser;
+      (auth as any).currentUser = { uid: "c1" };
+      try {
+        await paymentService.submitPayment(
+          {
+            subscriptionId: "sub1",
+            amount: 500,
+            paymentMethod: "upi",
+            referenceNumber: "UTR-CUST",
+            paymentDate: "2026-08-01",
+            purpose: "usage",
+            billingMonth: "2026-08",
+          },
+          "c1",
+          "Customer",
+        );
+        expect(listSpy).not.toHaveBeenCalled();
+      } finally {
+        (auth as any).currentUser = origUser;
+      }
+    });
   });
 
   describe("approvePayment", () => {
@@ -123,6 +156,8 @@ describe("paymentService", () => {
         };
         await cb(mockTransaction);
         expect(mockTransaction.update).toHaveBeenCalledTimes(2);
+        // Security deposit must NEVER create a paid revenue invoice
+        expect(mockTransaction.set).not.toHaveBeenCalled();
       });
 
       await expect(
@@ -498,6 +533,27 @@ describe("paymentService", () => {
           reason: "Invalid transaction reference",
         },
       ]);
+    });
+
+    it("throws when attempting to reject a non-pending payment", async () => {
+      vi.mocked(runTransaction).mockImplementation(async (_db: any, cb: any) => {
+        const mockTransaction = {
+          get: vi.fn().mockResolvedValue({
+            exists: () => true,
+            data: () => ({
+              id: "pay1",
+              status: "verified",
+              amount: 1500,
+            }),
+          }),
+          update: vi.fn(),
+        };
+        await cb(mockTransaction);
+      });
+
+      await expect(
+        paymentService.rejectPayment("pay1", "admin-42", "Late rejection"),
+      ).rejects.toThrow("Cannot reject payment with status verified. Only pending payments can be rejected.");
     });
   });
 });

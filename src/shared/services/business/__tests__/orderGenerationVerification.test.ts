@@ -712,4 +712,42 @@ describe("Order Generation & Verification Comprehensive Test Suite", () => {
     expect(res.verification).toBe("PASS");
     expect(res.failureReasons).toEqual([]);
   });
+
+  it("24. excludes isAddon orders from subscription order count reconciliation", async () => {
+    vi.spyOn(subscriptionRepository, "list").mockResolvedValue([
+      {
+        id: "sub_addon_excl",
+        customerId: "cust1",
+        planId: "plan1",
+        status: "active",
+        startDate: "2026-09-01",
+        endDate: "2026-09-30",
+        mealPreferences: [{ mealType: "lunch" }],
+      } as any,
+    ]);
+    vi.spyOn(dailyMenuRepository, "getPublishedByDate").mockResolvedValueOnce({
+      lunch: { isAvailable: true },
+    } as any);
+    vi.spyOn(orderRepository, "list").mockResolvedValueOnce([
+      {
+        id: "ord_lunch",
+        subscriptionId: "sub_addon_excl",
+        mealType: "lunch",
+        status: "scheduled",
+        isAddon: false,
+      },
+      {
+        id: "ord_lunch_addon",
+        subscriptionId: "sub_addon_excl",
+        mealType: "lunch",
+        status: "scheduled",
+        isAddon: true,
+      },
+    ] as any);
+
+    const res = await orderVerificationService.verifyDailyOrders("2026-09-22");
+    expect(res.verification).toBe("PASS");
+    expect(res.orders.actualTotal).toBe(1);
+    expect(res.orders.duplicates).toEqual([]);
+  });
 });

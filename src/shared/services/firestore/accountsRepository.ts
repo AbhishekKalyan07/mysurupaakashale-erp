@@ -1,4 +1,5 @@
 import { db } from "@/shared/lib/firebase";
+import { sanitizeSpreadsheetValue } from "@/shared/utils/spreadsheet";
 import type { Invoice, ManualPayment, Order } from "@/shared/types";
 import {
   getInvoicePaidAmount,
@@ -77,11 +78,18 @@ export class AccountsRepository {
     const orders = await this.getOrdersInDateRange(date, date);
     let csvContent = "ID,Customer ID,Date,Tier,Meal Type,Status\n";
     orders.forEach((order) => {
-      // Escape values properly for CSV
+      // Sanitize formula prefixes and escape values properly for CSV
       const escapeCsv = (val: any) => {
         if (val == null) return "";
-        const str = String(val);
-        if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+        const sanitized =
+          typeof val === "string" ? sanitizeSpreadsheetValue(val) : val;
+        const str = String(sanitized);
+        if (
+          str.includes(",") ||
+          str.includes('"') ||
+          str.includes("\n") ||
+          str.includes("\r")
+        ) {
           return `"${str.replace(/"/g, '""')}"`;
         }
         return str;
@@ -205,8 +213,15 @@ export class AccountsRepository {
 
       const escapeCsv = (val: any) => {
         if (val == null) return "";
-        const str = String(val);
-        if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+        const sanitized =
+          typeof val === "string" ? sanitizeSpreadsheetValue(val) : val;
+        const str = String(sanitized);
+        if (
+          str.includes(",") ||
+          str.includes('"') ||
+          str.includes("\n") ||
+          str.includes("\r")
+        ) {
           return `"${str.replace(/"/g, '""')}"`;
         }
         return str;

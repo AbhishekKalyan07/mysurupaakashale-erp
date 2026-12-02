@@ -363,19 +363,10 @@ class OrderRepository extends BaseRepository<Order> {
         "packed",
         "ready_for_pickup",
       ];
-      const deliveryStatuses = [
-        "picked_up",
-        "out_for_delivery",
-        "delivered",
-        "failed_delivery",
-        "returned_delivery",
-      ];
 
       if (kitchenStatuses.includes(newStatus)) {
         payload.kitchenStatus =
           newStatus as import("@/shared/types/order.types").KitchenStatus;
-      } else if (deliveryStatuses.includes(newStatus)) {
-        payload.kitchenStatus = "ready_for_pickup";
       }
 
       if (newStatus === "out_for_delivery" && !oldData.outForDeliveryAt) {

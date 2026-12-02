@@ -416,4 +416,18 @@ describe("🛡️ Duplicate Individual Meal Creation Invariant Tests", () => {
     expect(result.source).toBe("one_time");
     expect(result.price).toBe(75);
   });
+
+  it("DERIVES mealName and itemsLabel from selected option when optionId is provided", async () => {
+    const result = await orderService.addIndividualMeal({
+      customerId: CUSTOMER_ID,
+      subscriptionId: SUB_ID,
+      date: TEST_DATE,
+      mealType: "lunch",
+      optionId: "opt-1",
+    });
+
+    expect(result.selectedOptionId).toBe("opt-1");
+    expect(result.mealName).toBe("South Indian Thali");
+    expect(result.itemsLabel).toBe("South Indian Thali");
+  });
 });

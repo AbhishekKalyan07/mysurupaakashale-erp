@@ -111,6 +111,9 @@ export class PricingService {
     const targetScope = scope || "general";
 
     const candidates = cache.filter((c) => {
+      if (c.status === "archived" || (c.status as string) === "draft") {
+        return false;
+      }
       const matchScope =
         (c.scope || "general") === targetScope ||
         (c.scope || "general") === "general";

@@ -1,4 +1,8 @@
 import './automation/env';
+import { enforceEmulatorGuard } from '../src/shared/lib/environmentGuard.node';
+
+enforceEmulatorGuard();
+
 import { auth } from '../src/shared/lib/firebase';
 import { signInWithEmailAndPassword } from 'firebase/auth';
 import { orderService } from '../src/shared/services/business/orderService';

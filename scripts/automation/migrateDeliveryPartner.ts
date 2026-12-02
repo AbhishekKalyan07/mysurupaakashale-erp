@@ -12,12 +12,28 @@
  * Delete this script after the migration is complete.
  */
 import './env';
+import { enforceEmulatorGuard } from '@/shared/lib/environmentGuard.node';
 import { authenticateForAutomation } from './auth';
 import { subscriptionRepository } from '@/shared/services/firestore/subscriptionRepository';
 import { userRepository } from '@/shared/services/firestore/userRepository';
 import { where, serverTimestamp, doc, writeBatch } from 'firebase/firestore';
 import { db } from '@/shared/lib/firebase';
 import type { Timestamp } from 'firebase/firestore';
+
+const args = process.argv.slice(2);
+const confirmProd = args.includes('--confirm-production');
+const projectArg = args.find((a) => a.startsWith('--project='));
+const targetProject = projectArg ? projectArg.split('=')[1]?.trim() : '';
+
+if (!confirmProd) {
+  enforceEmulatorGuard();
+} else if (!targetProject || targetProject.includes('demo') || targetProject.includes('test')) {
+  console.error('❌ BLOCKED: --confirm-production requires a valid non-test --project=<projectId>.');
+  process.exit(1);
+} else if ((process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID) !== targetProject) {
+  console.error(`❌ BLOCKED: --project=${targetProject} does not match configured project ID.`);
+  process.exit(1);
+}
 
 async function migrate() {
   console.log('--- Delivery Partner Migration ---');
