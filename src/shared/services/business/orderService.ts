@@ -109,6 +109,11 @@ function getSystemOrAdminActor() {
   };
 }
 
+function formatOrderAddress(addr: any): string | undefined {
+  if (!addr) return undefined;
+  return `${addr.line1} ${addr.line2 || ""}, ${addr.city}, ${addr.pincode}`.trim();
+}
+
 function sanitizeCoordinates(
   addr: any,
 ): { lat: number; lng: number } | null {
@@ -1100,9 +1105,7 @@ class OrderService {
     }
 
     const partner = partnerId ? activePartners.find((p) => p.id === partnerId) : null;
-    const addressStr = addr
-      ? `${addr.line1} ${addr.line2 || ""}, ${addr.city}, ${addr.pincode}`.trim()
-      : undefined;
+    const addressStr = formatOrderAddress(addr);
 
     // Check if daily menu published for items label
     const publishedMenu = await dailyMenuRepository.getPublishedByDate(date).catch(() => null);
@@ -1714,11 +1717,12 @@ class OrderService {
     if (!order) {
       const matches = await orderRepository.list(
         where("subscriptionId", "==", subscriptionId),
+        where("customerId", "==", subscription.customerId),
         where("date", "==", today),
-        where("mealType", "==", mealType),
       );
-      if (matches.length > 0) {
-        const regularMatches = matches.filter((m) => !m.isAddon);
+      const matchingMealOrders = matches.filter((m) => m.mealType === mealType);
+      if (matchingMealOrders.length > 0) {
+        const regularMatches = matchingMealOrders.filter((m) => !m.isAddon);
         if (regularMatches.length === 0) {
           throw new Error("Add-on orders cannot be cancelled once placed.");
         }
@@ -1969,11 +1973,12 @@ class OrderService {
     if (!order) {
       const matches = await orderRepository.list(
         where("subscriptionId", "==", subscriptionId),
+        where("customerId", "==", subscription.customerId),
         where("date", "==", today),
-        where("mealType", "==", mealType),
       );
-      if (matches.length > 0) {
-        order = matches[0];
+      const matchingMealOrders = matches.filter((m) => m.mealType === mealType);
+      if (matchingMealOrders.length > 0) {
+        order = matchingMealOrders[0];
       }
     }
 
@@ -2501,7 +2506,16 @@ class OrderService {
           const prefPartnerId =
             custProfile.mealDeliveryPartners?.[order.mealType as MealType] ||
             custProfile.deliveryPartnerId;
-          if (
+          if (isSelfCustomer) {
+            // Customers cannot assign a new non-null partner (rules require unchanged or null);
+            // preserve an existing partner only while still eligible in the resolved zone.
+            if (
+              order.deliveryPartnerId &&
+              eligiblePartners.some((p) => p.id === order.deliveryPartnerId)
+            ) {
+              partnerId = order.deliveryPartnerId;
+            }
+          } else if (
             prefPartnerId &&
             eligiblePartners.some((p) => p.id === prefPartnerId)
           ) {
@@ -2539,17 +2553,24 @@ class OrderService {
         custProfile.addresses?.find(
           (a: any) => a.id === order.deliveryAddressId,
         ) || custProfile.addresses?.[0];
-      const addressStr = addr
-        ? `${addr.line1} ${addr.line2 || ""}, ${addr.city}, ${addr.pincode}`.trim()
-        : undefined;
+      const addressStr = formatOrderAddress(addr);
+      const addressCoords = sanitizeCoordinates(addr);
 
-      const isSelfCustomer = auth?.currentUser?.uid === customerId;
       const ref = doc(db, "orders", order.id!);
+      const partnerClearedByCustomer =
+        isSelfCustomer &&
+        (order.deliveryPartnerId ?? null) !== null &&
+        partnerId === null;
       const updatePayload: any = isSelfCustomer
         ? {
           deliveryPartnerId: partnerId ?? null,
           zoneId,
           kitchenId,
+          address: addressStr ?? null,
+          addressCoords,
+          ...(partnerClearedByCustomer
+            ? { driverName: null, driverPhone: null }
+            : {}),
           updatedAt: serverTimestamp() as unknown as Timestamp,
         }
         : {
@@ -2563,7 +2584,7 @@ class OrderService {
           customerCode: custProfile.displayId ?? null,
           customerPhone: custProfile.phone ?? null,
           address: addressStr ?? null,
-          addressCoords: sanitizeCoordinates(addr),
+          addressCoords,
           updatedAt: serverTimestamp() as unknown as Timestamp,
         };
 
@@ -3339,9 +3360,7 @@ class OrderService {
     }
 
     const driver = partnerMap.get(partnerId || "");
-    const addressStr = addr
-      ? `${addr.line1} ${addr.line2 || ""}, ${addr.city}, ${addr.pincode}`.trim()
-      : undefined;
+    const addressStr = formatOrderAddress(addr);
 
     const orderObj: Partial<Order> = {
       id: `ord_${sub.id}_${date}_${mealType}`,

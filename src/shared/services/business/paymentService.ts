@@ -23,6 +23,8 @@ import { formatAllottedId } from "@/shared/utils/displayId";
 import { sendInvoiceEmail } from "@/shared/services/email/sendInvoiceEmail";
 
 class PaymentService {
+  private readonly inFlightInvoiceSubmissions = new Set<string>();
+
   /**
    * Submit a new payment for a subscription.
    * Stores screenshotUrl and billingMonth alongside the payment.
@@ -32,39 +34,76 @@ class PaymentService {
     customerId: string,
     customerName: string,
   ): Promise<string> {
-    const billingMonth = input.billingMonth ?? getTodayInTimezone().slice(0, 7); // fallback: "YYYY-MM"
-
-    let customerDisplayId: string | undefined;
-    let customerSnap: any = null;
-    try {
-      customerSnap = await userRepository.getById(customerId);
-      if (customerSnap?.displayId) {
-        customerDisplayId = customerSnap.displayId;
-      }
-    } catch {
-      // Non-blocking lookup
-    }
-
-    if (input.invoiceId) {
-      try {
-        const { accountsRepository } = await import(
-          "../firestore/accountsRepository"
+    const invoiceSubmissionKey = input.invoiceId
+      ? `${customerId}:${input.invoiceId}`
+      : null;
+    if (invoiceSubmissionKey) {
+      if (this.inFlightInvoiceSubmissions.has(invoiceSubmissionKey)) {
+        throw new Error(
+          "A payment submission for this invoice is already in progress.",
         );
-        const invoice = await accountsRepository.getInvoiceById(input.invoiceId);
-        if (invoice) {
-          if (invoice.customerId !== customerId) {
-            throw new Error("Payment invoice does not belong to this customer.");
+      }
+      this.inFlightInvoiceSubmissions.add(invoiceSubmissionKey);
+    }
+
+    try {
+      const billingMonth = input.billingMonth ?? getTodayInTimezone().slice(0, 7); // fallback: "YYYY-MM"
+
+      let customerDisplayId: string | undefined;
+      let customerSnap: any = null;
+      try {
+        customerSnap = await userRepository.getById(customerId);
+        if (customerSnap?.displayId) {
+          customerDisplayId = customerSnap.displayId;
+        }
+      } catch {
+        // Non-blocking lookup
+      }
+
+      if (input.invoiceId) {
+        try {
+          const { accountsRepository } = await import(
+            "../firestore/accountsRepository"
+          );
+          const invoice = await accountsRepository.getInvoiceById(input.invoiceId);
+          if (invoice) {
+            if (invoice.customerId !== customerId) {
+              throw new Error("Payment invoice does not belong to this customer.");
+            }
+            if (invoice.status === "void") {
+              throw new Error("Cannot submit payment against a voided invoice.");
+            }
           }
-          if (invoice.status === "void") {
-            throw new Error("Cannot submit payment against a voided invoice.");
+        } catch (err: any) {
+          if (
+            err?.message?.includes("voided") ||
+            err?.message?.includes("does not belong")
+          ) {
+            throw err;
           }
         }
-      } catch (err: any) {
-        if (err?.message?.includes("voided") || err?.message?.includes("does not belong")) {
-          throw err;
+
+        if (typeof paymentRepository.getByCustomerId === "function") {
+          try {
+            const existingPayments =
+              await paymentRepository.getByCustomerId(customerId);
+            if (
+              Array.isArray(existingPayments) &&
+              existingPayments.some(
+                (p) => p.invoiceId === input.invoiceId && p.status === "pending",
+              )
+            ) {
+              throw new Error(
+                "A pending payment for this invoice is already awaiting verification.",
+              );
+            }
+          } catch (err: any) {
+            if (err?.message?.includes("already awaiting verification")) {
+              throw err;
+            }
+          }
         }
       }
-    }
 
     const paymentId = await paymentRepository.create({
       subscriptionId: input.subscriptionId,
@@ -133,29 +172,34 @@ class PaymentService {
       // Non-blocking: customers cannot list other users under privacy security rules.
     }
 
-    try {
-      await auditRepository.logAction(
-        "payment_submitted",
-        customerId,
-        "customer",
-        customerName,
-        paymentId,
-        "payment",
-        {
-          amount: input.amount,
-          paymentMethod: input.paymentMethod,
-          referenceNumber: input.referenceNumber,
-          purpose: input.purpose || "usage",
-          subscriptionId: input.subscriptionId,
+      try {
+        await auditRepository.logAction(
+          "payment_submitted",
           customerId,
-          billingMonth,
-        },
-      );
-    } catch (err) {
-      console.warn("[PaymentService] Failed to log audit for payment submission:", err);
-    }
+          "customer",
+          customerName,
+          paymentId,
+          "payment",
+          {
+            amount: input.amount,
+            paymentMethod: input.paymentMethod,
+            referenceNumber: input.referenceNumber,
+            purpose: input.purpose || "usage",
+            subscriptionId: input.subscriptionId,
+            customerId,
+            billingMonth,
+          },
+        );
+      } catch (err) {
+        console.warn("[PaymentService] Failed to log audit for payment submission:", err);
+      }
 
-    return paymentId;
+      return paymentId;
+    } finally {
+      if (invoiceSubmissionKey) {
+        this.inFlightInvoiceSubmissions.delete(invoiceSubmissionKey);
+      }
+    }
   }
 
   /**
@@ -296,8 +340,17 @@ class PaymentService {
       if (targetInvoiceId) {
         matchingInvoiceRef = doc(db, "invoices", targetInvoiceId);
         matchingInvoiceSnap = await t.get(matchingInvoiceRef);
-        if (matchingInvoiceSnap.exists() && matchingInvoiceSnap.data().status === "void") {
-          throw new Error("Cannot approve payment linked to a void invoice. The target invoice has been voided.");
+        if (matchingInvoiceSnap.exists()) {
+          const matchedStatus = matchingInvoiceSnap.data().status;
+          if (matchedStatus === "void") {
+            throw new Error("Cannot approve payment linked to a void invoice. The target invoice has been voided.");
+          }
+          if (matchedStatus === "draft") {
+            throw new Error("Cannot approve payment linked to a draft invoice. Issue the invoice first.");
+          }
+          if (!["issued", "overdue", "paid"].includes(matchedStatus)) {
+            throw new Error(`Cannot approve payment linked to an invoice with status '${matchedStatus}'.`);
+          }
         }
       }
 

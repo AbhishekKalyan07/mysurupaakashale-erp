@@ -59,6 +59,14 @@ jobs:
         run: npm run test:unit
 
       - name: Build & audit bundle for security verification
+        env:
+          VITE_FIREBASE_API_KEY: 'ci-verify-api-key-placeholder'
+          VITE_FIREBASE_AUTH_DOMAIN: 'ci-verify.firebaseapp.com'
+          VITE_FIREBASE_PROJECT_ID: 'ci-verify-project'
+          VITE_FIREBASE_STORAGE_BUCKET: 'ci-verify-project.appspot.com'
+          VITE_FIREBASE_MESSAGING_SENDER_ID: '987654321000'
+          VITE_FIREBASE_APP_ID: '1:987654321000:web:civerify123'
+          VITE_APPCHECK_SITE_KEY: 'ci-verify-appcheck-key'
         run: |
           npm run build
           npm run audit:bundle

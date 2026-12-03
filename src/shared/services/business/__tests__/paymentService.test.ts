@@ -555,5 +555,117 @@ describe("paymentService", () => {
         paymentService.rejectPayment("pay1", "admin-42", "Late rejection"),
       ).rejects.toThrow("Cannot reject payment with status verified. Only pending payments can be rejected.");
     });
+
+    it("rejects approval before writing payment status when matched invoice is a draft", async () => {
+      let paymentUpdated = false;
+      vi.mocked(getDoc).mockImplementation((ref: any) => {
+        if (ref.path?.includes("payments/")) {
+          return Promise.resolve({
+            exists: () => true,
+            id: "pay-draft",
+            data: () => ({
+              id: "pay-draft",
+              subscriptionId: "sub-1",
+              customerId: "cust-1",
+              invoiceId: "inv-draft",
+              amount: 1000,
+              purpose: "usage",
+              status: "pending",
+            }),
+          } as any);
+        }
+        if (ref.path?.includes("invoices/")) {
+          return Promise.resolve({
+            exists: () => true,
+            id: "inv-draft",
+            data: () => ({
+              id: "inv-draft",
+              customerId: "cust-1",
+              status: "draft",
+              totalAmount: 1000,
+            }),
+          } as any);
+        }
+        return Promise.resolve({ exists: () => false } as any);
+      });
+      vi.mocked(runTransaction).mockImplementation(async (_db: any, cb: any) => {
+        const mockTransaction = {
+          get: vi.fn().mockImplementation((ref: any) => {
+            if (ref.path?.includes("payments/")) {
+              return Promise.resolve({
+                exists: () => true,
+                data: () => ({
+                  id: "pay-draft",
+                  subscriptionId: "sub-1",
+                  customerId: "cust-1",
+                  invoiceId: "inv-draft",
+                  amount: 1000,
+                  purpose: "usage",
+                  status: "pending",
+                }),
+              });
+            }
+            if (ref.path?.includes("subscriptions/")) {
+              return Promise.resolve({
+                exists: () => true,
+                data: () => ({ id: "sub-1", customerId: "cust-1", status: "active" }),
+              });
+            }
+            return Promise.resolve({
+              exists: () => true,
+              data: () => ({ id: "inv-draft", customerId: "cust-1", status: "draft", totalAmount: 1000 }),
+            });
+          }),
+          update: vi.fn(() => {
+            paymentUpdated = true;
+          }),
+          set: vi.fn(),
+        };
+        await cb(mockTransaction);
+      });
+
+      await expect(
+        paymentService.approvePayment("pay-draft", "admin-42"),
+      ).rejects.toThrow("Cannot approve payment linked to a draft invoice");
+      expect(paymentUpdated).toBe(false);
+    });
+
+    it("rejects duplicate submitPayment when a pending payment already exists for the same invoice", async () => {
+      vi.mocked(getDoc).mockImplementation((ref: any) => {
+        if (ref.path?.includes("invoices/")) {
+          return Promise.resolve({
+            exists: () => true,
+            id: "inv-dup",
+            data: () => ({
+              id: "inv-dup",
+              customerId: "cust-1",
+              status: "issued",
+              totalAmount: 500,
+            }),
+          } as any);
+        }
+        return Promise.resolve({ exists: () => false } as any);
+      });
+      vi.spyOn(paymentRepository, "getByCustomerId").mockResolvedValueOnce([
+        { id: "pay-existing", invoiceId: "inv-dup", status: "pending" } as any,
+      ]);
+
+      await expect(
+        paymentService.submitPayment(
+          {
+            subscriptionId: "sub-1",
+            invoiceId: "inv-dup",
+            billingMonth: "2026-09",
+            amount: 500,
+            paymentMethod: "upi",
+            referenceNumber: "UTR123",
+            paymentDate: "2026-09-01",
+            purpose: "usage",
+          },
+          "cust-1",
+          "Customer",
+        ),
+      ).rejects.toThrow("A pending payment for this invoice is already awaiting verification");
+    });
   });
 });

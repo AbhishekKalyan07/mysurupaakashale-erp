@@ -19,6 +19,7 @@ import {
   connectFirestoreEmulator,
   terminate,
   clearIndexedDbPersistence,
+  waitForPendingWrites,
   setLogLevel,
   type Firestore,
 } from "firebase/firestore";
@@ -108,10 +109,10 @@ export function resolveAuthDomain(): string {
     }
 
     // Allow only explicitly provisioned hostnames whose OAuth redirect URIs
-    // are registered in the Firebase / Google Cloud console for this project.
+    // are registered in the Firebase / Google Cloud console for this project
+    // and listed in firebase.json CSP frame-src.
     const isRegisteredProductionHost =
       hostname === "app.mysurupaakashale.in" ||
-      hostname === "mysurupaakashale.in" ||
       (configured && hostname === configured) ||
       (projectWebAppDomain !== null && hostname === projectWebAppDomain);
 
@@ -317,20 +318,19 @@ const isUsingMemoryCache =
   import.meta.env.MODE === "test" ||
   typeof globalThis.window === "undefined";
 
-function createFirestoreInstance(): Firestore {
+let forceMemoryCacheFallback = false;
+
+function createFirestoreInstance(memoryOnly = false): Firestore {
   return initializeFirestore(
     firebaseApp,
-    isUsingMemoryCache
+    isUsingMemoryCache || forceMemoryCacheFallback || memoryOnly
       ? {
-          // In emulator/E2E/Node mode:
+          // In emulator/E2E/Node/fallback mode:
           // 1. Use in-memory cache (no IndexedDB overhead or multi-tab locking).
-          // 2. Force HTTP long-polling instead of WebChannel/WebSocket.
-          //    Playwright's headless Chromium consistently fails the WebChannel
-          //    'Listen' stream on first connect (Name/Message: undefined),
-          //    causing the Firestore subscription to never fire. Long-polling uses
-          //    plain HTTP requests which work reliably in headless environments.
+          // 2. Force HTTP long-polling in test/emulator/headless environments so watch
+          //    streams work reliably.
           localCache: memoryLocalCache(),
-          experimentalForceLongPolling: true,
+          ...(isUsingMemoryCache ? { experimentalForceLongPolling: true } : {}),
           ignoreUndefinedProperties: true,
         }
       : {
@@ -353,18 +353,27 @@ function withPersistenceTimeout<T>(
   promise: Promise<T>,
   ms: number,
   label: string,
-): Promise<T | void> {
+): Promise<boolean> {
   let timerId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<void>((resolve) => {
+  let timedOut = false;
+  const timeoutPromise = new Promise<boolean>((resolve) => {
     timerId = setTimeout(() => {
+      timedOut = true;
       console.warn(`[firebase] ${label} timed out after ${ms}ms.`);
-      resolve();
+      resolve(false);
     }, ms);
   });
   return Promise.race([
-    promise.finally(() => {
-      if (timerId !== undefined) clearTimeout(timerId);
-    }),
+    promise
+      .then(() => {
+        if (timerId !== undefined) clearTimeout(timerId);
+        return !timedOut;
+      })
+      .catch((err) => {
+        if (timerId !== undefined) clearTimeout(timerId);
+        console.warn(`[firebase] ${label} failed:`, err);
+        return false;
+      }),
     timeoutPromise,
   ]);
 }
@@ -372,11 +381,12 @@ function withPersistenceTimeout<T>(
 /**
  * Terminates the active persistent Firestore client and wipes its IndexedDB cache
  * on sign-out or user switch so stale offline data is never exposed to a later user.
- * Returns true if an active persistent client was terminated (requiring a fresh page
- * load for repository singletons to re-bind).
+ * Returns true ONLY if shutdown and clearIndexedDbPersistence() both completed cleanly;
+ * on failure/timeout it switches subsequent instances to memory-only cache rather than
+ * re-attaching the un-wiped persistent cache.
  */
 export async function clearFirestorePersistence(): Promise<boolean> {
-  if (isUsingMemoryCache || typeof indexedDB === "undefined") {
+  if (isUsingMemoryCache || forceMemoryCacheFallback || typeof indexedDB === "undefined") {
     return false;
   }
   if (persistenceClearInFlight) {
@@ -384,24 +394,40 @@ export async function clearFirestorePersistence(): Promise<boolean> {
   }
   persistenceClearInFlight = (async () => {
     const targetDb = db;
-    try {
+    // Best-effort flush of accepted offline writes when online before wiping local cache.
+    if (typeof navigator === "undefined" || navigator.onLine !== false) {
       await withPersistenceTimeout(
-        terminate(targetDb),
+        waitForPendingWrites(targetDb),
         PERSISTENCE_CLEAR_TIMEOUT_MS,
-        "Firestore terminate",
+        "waitForPendingWrites",
       );
-    } catch (err) {
-      console.warn("[firebase] Firestore terminate warning:", err);
     }
-    try {
-      await withPersistenceTimeout(
-        clearIndexedDbPersistence(targetDb),
-        PERSISTENCE_CLEAR_TIMEOUT_MS,
-        "clearIndexedDbPersistence",
-      );
-    } catch (err) {
-      console.warn("[firebase] Failed to clear Firestore IndexedDB persistence:", err);
+
+    const terminatedOk = await withPersistenceTimeout(
+      terminate(targetDb),
+      PERSISTENCE_CLEAR_TIMEOUT_MS,
+      "Firestore terminate",
+    );
+    const clearedOk = terminatedOk
+      ? await withPersistenceTimeout(
+          clearIndexedDbPersistence(targetDb),
+          PERSISTENCE_CLEAR_TIMEOUT_MS,
+          "clearIndexedDbPersistence",
+        )
+      : false;
+
+    if (!terminatedOk || !clearedOk) {
+      forceMemoryCacheFallback = true;
+      try {
+        if (terminatedOk) {
+          db = createFirestoreInstance(true);
+        }
+      } catch {
+        // Defer fallback instance creation if Firestore re-init throws
+      }
+      return false;
     }
+
     try {
       db = createFirestoreInstance();
     } catch {

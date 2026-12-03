@@ -14,7 +14,6 @@ import {
 import { serverTimestamp } from "firebase/firestore";
 import { queryClient } from "@/shared/lib/queryClient";
 import { userRepository } from "@/shared/services/firestore/userRepository";
-import type { UserProfile } from "@/shared/types";
 import { doc, updateDoc, arrayRemove } from "firebase/firestore";
 import { db, auth } from "@/shared/lib/firebase";
 
@@ -147,14 +146,9 @@ async function finishGoogleLogin(user: import("firebase/auth").User) {
   const profile = await userRepository.getById(user.uid);
 
   if (!profile) {
-    const displayId = await userRepository.generateNextDisplayId(
-      "customer",
-      user.displayName || "Google User",
-    );
-
-    await userRepository.create(
-      {
-        displayId,
+    await userRepository.createCustomerProfileWithDisplayId({
+      uid: user.uid,
+      profileData: {
         role: "customer",
         fullName: user.displayName || "Google User",
         email: user.email || "",
@@ -169,23 +163,28 @@ async function finishGoogleLogin(user: import("firebase/auth").User) {
         emailVerified: user.emailVerified,
         googleConnected: true,
         passwordCreated: false,
-      } as Omit<UserProfile, "id">,
-      user.uid,
-    );
+      },
+    });
   } else {
-    const updates: Record<string, any> = {};
-    if (!profile.displayId) {
-      updates.displayId = await userRepository.generateNextDisplayId(
-        profile.role || "customer",
+    const extraUpdates: Record<string, any> = {};
+    if (!profile.googleConnected) {
+      extraUpdates.googleConnected = true;
+    }
+    if (!profile.displayId && (!profile.role || profile.role === "customer")) {
+      await userRepository.assignMissingCustomerDisplayId(user.uid, extraUpdates);
+    } else if (!profile.displayId) {
+      const displayId = await userRepository.generateNextDisplayId(
+        profile.role,
         profile.fullName || user.displayName || "Google User",
       );
-    }
-    if (!profile.googleConnected) {
-      updates.googleConnected = true;
-    }
-    if (Object.keys(updates).length > 0) {
-      updates.updatedAt = serverTimestamp() as unknown as Timestamp;
-      await userRepository.update(user.uid, updates as any);
+      await userRepository.update(user.uid, {
+        ...extraUpdates,
+        displayId,
+        updatedAt: serverTimestamp() as unknown as Timestamp,
+      } as any);
+    } else if (Object.keys(extraUpdates).length > 0) {
+      extraUpdates.updatedAt = serverTimestamp() as unknown as Timestamp;
+      await userRepository.update(user.uid, extraUpdates as any);
     }
   }
 }
@@ -229,45 +228,30 @@ export async function signUpCustomer(
     );
 
     try {
-      const { doc } = await import("firebase/firestore");
-      const { db } = await import("@/shared/lib/firebase");
-
-      const phoneDocRef = doc(db, "userPhones", phone);
-
       // Set display name so backend ID generation can use it securely
       await updateProfile(credential.user, { displayName: fullName });
 
-      const displayId = await userRepository.generateNextDisplayId(
-        "customer",
-        fullName,
-      );
-
-      const userDocRef = doc(db, "users", credential.user.uid);
-
-      const { writeBatch } = await import("firebase/firestore");
-      const batch = writeBatch(db);
-      batch.set(phoneDocRef, { uid: credential.user.uid });
-      batch.set(userDocRef, {
-        displayId,
-        role: "customer",
-        fullName,
-        email,
-        phone,
-        photoUrl: null,
-        isActive: true,
-        addresses: [],
-        addressIds: [],
-        defaultAddressId: null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        emailVerified: credential.user.emailVerified,
-        googleConnected: false,
-        passwordCreated: true,
-        id: credential.user.uid,
-      });
-
       try {
-        await batch.commit();
+        await userRepository.createCustomerProfileWithDisplayId({
+          uid: credential.user.uid,
+          phoneRegistry: { phone, uid: credential.user.uid },
+          profileData: {
+            role: "customer",
+            fullName,
+            email,
+            phone,
+            photoUrl: null,
+            isActive: true,
+            addresses: [],
+            addressIds: [],
+            defaultAddressId: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            emailVerified: credential.user.emailVerified,
+            googleConnected: false,
+            passwordCreated: true,
+          },
+        });
       } catch (e: any) {
         if (e.code === "permission-denied") {
           throw new Error(
@@ -370,12 +354,8 @@ export async function signUpWithGoogle(
 ): Promise<void> {
   return runAuthTransaction(async () => {
     try {
-      const { doc } = await import("firebase/firestore");
       const { EmailAuthProvider, linkWithCredential } =
         await import("firebase/auth");
-      const { db } = await import("@/shared/lib/firebase");
-
-      const phoneDocRef = doc(db, "userPhones", phone);
 
       if (!user.email) {
         throw new Error("Google account is missing an email address.");
@@ -383,37 +363,27 @@ export async function signUpWithGoogle(
       const emailCred = EmailAuthProvider.credential(user.email, password);
       await linkWithCredential(user, emailCred);
 
-      const displayId = await userRepository.generateNextDisplayId(
-        "customer",
-        user.displayName || "Google User",
-      );
-
-      const userDocRef = doc(db, "users", user.uid);
-
-      const { writeBatch } = await import("firebase/firestore");
-      const batch = writeBatch(db);
-      batch.set(phoneDocRef, { uid: user.uid });
-      batch.set(userDocRef, {
-        displayId,
-        role: "customer",
-        fullName: user.displayName || "Google User",
-        email: user.email,
-        phone: phone,
-        photoUrl: user.photoURL || null,
-        isActive: true,
-        addresses: [],
-        addressIds: [],
-        defaultAddressId: null,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        emailVerified: user.emailVerified,
-        googleConnected: true,
-        passwordCreated: true,
-        id: user.uid,
-      });
-
       try {
-        await batch.commit();
+        await userRepository.createCustomerProfileWithDisplayId({
+          uid: user.uid,
+          phoneRegistry: { phone, uid: user.uid },
+          profileData: {
+            role: "customer",
+            fullName: user.displayName || "Google User",
+            email: user.email,
+            phone: phone,
+            photoUrl: user.photoURL || null,
+            isActive: true,
+            addresses: [],
+            addressIds: [],
+            defaultAddressId: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            emailVerified: user.emailVerified,
+            googleConnected: true,
+            passwordCreated: true,
+          },
+        });
       } catch (e: any) {
         if (e.code === "permission-denied") {
           throw new Error("An account with this mobile number already exists.");

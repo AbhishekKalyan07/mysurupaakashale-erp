@@ -788,5 +788,69 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
     expect(invPayload.collectedAmount).toBe(100);
     expect(invPayload.status).toBe("paid");
   });
+
+  it("bills unequal lunch (qty 2) and dinner (qty 1) identically regardless of order array ordering", async () => {
+    const sub = {
+      id: "sub-unequal-qty",
+      customerId: "cust-uq",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-09-01",
+      endDate: "2026-09-10",
+      billingCycle: "monthly",
+      autoRenew: false,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 80, dinner: 70, lunch_dinner: 140 },
+    } as any;
+
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+
+    // Order A: lunch (2) first, dinner (1) second => 140*1 + 80*1 = 220
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      { id: "o-l", subscriptionId: "sub-unequal-qty", date: "2026-09-05", mealType: "lunch", mealQuantity: 2, status: "delivered", isAddon: false },
+      { id: "o-d", subscriptionId: "sub-unequal-qty", date: "2026-09-05", mealType: "dinner", mealQuantity: 1, status: "delivered", isAddon: false },
+    ] as any);
+    vi.mocked(runTransaction).mockClear();
+    await billingService.processSubscriptionEnd(sub, "2026-09-11");
+    const txnA = await vi.mocked(runTransaction).mock.results[0].value;
+    expect((txnA.set.mock.calls[0][1] as any).totalAmount).toBe(220);
+
+    // Order B: dinner (1) first, lunch (2) second => still 220
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      { id: "o-d", subscriptionId: "sub-unequal-qty", date: "2026-09-05", mealType: "dinner", mealQuantity: 1, status: "delivered", isAddon: false },
+      { id: "o-l", subscriptionId: "sub-unequal-qty", date: "2026-09-05", mealType: "lunch", mealQuantity: 2, status: "delivered", isAddon: false },
+    ] as any);
+    vi.mocked(runTransaction).mockClear();
+    await billingService.processSubscriptionEnd(sub, "2026-09-11");
+    const txnB = await vi.mocked(runTransaction).mock.results[0].value;
+    expect((txnB.set.mock.calls[0][1] as any).totalAmount).toBe(220);
+  });
+
+  it("propagates separate-invoice lookup errors so billing retries instead of double-billing", async () => {
+    const sub = {
+      id: "sub-sep-err",
+      customerId: "cust-se",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-09-01",
+      endDate: "2026-09-10",
+      billingCycle: "monthly",
+      autoRenew: false,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 80 },
+    } as any;
+
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      { id: "ord-addon-1", subscriptionId: "sub-sep-err", date: "2026-09-03", mealType: "lunch", status: "delivered", isAddon: true, invoiceId: "inv_addon_1", price: 50 },
+    ] as any);
+
+    const { getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockRejectedValueOnce(new Error("Transient network error"));
+
+    await expect(
+      billingService.processSubscriptionEnd(sub, "2026-09-11"),
+    ).rejects.toThrow("Transient network error");
+  });
 });
 

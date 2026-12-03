@@ -13,6 +13,8 @@ import {
   doc,
   runTransaction,
   documentId,
+  serverTimestamp,
+  type Firestore,
   type QueryConstraint,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
@@ -169,6 +171,144 @@ class UserRepository extends BaseRepository<UserProfile> {
       }
     }
     throw new Error(`Failed to generate ${role} display ID after retries`);
+  }
+
+  /**
+   * Atomically increments settings/userCounters.customer, creates the customer's
+   * /users/{uid} document with the matching MP-XXX displayId, and optionally
+   * claims /userPhones/{phone} inside the same Firestore transaction.
+   */
+  async createCustomerProfileWithDisplayId(params: {
+    uid: string;
+    profileData: Record<string, any>;
+    phoneRegistry?: { phone: string; uid: string } | null;
+    firestoreDb?: Firestore;
+  }): Promise<string> {
+    const targetDb = params.firestoreDb ?? db;
+    const counterRef = doc(targetDb, "settings", "userCounters");
+    const userRef = doc(targetDb, "users", params.uid);
+    const maxRetries = 5;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        return await runTransaction(targetDb, async (transaction) => {
+          const counterDoc = await transaction.get(counterRef);
+          let count = 0;
+
+          if (counterDoc.exists()) {
+            const data = counterDoc.data();
+            if (
+              "customer" in data &&
+              typeof data["customer"] === "number" &&
+              Number.isInteger(data["customer"]) &&
+              data["customer"] >= 0
+            ) {
+              count = data["customer"];
+            }
+          }
+
+          const newCount = count + 1;
+          const displayId = `MP-${newCount.toString().padStart(3, "0")}`;
+
+          transaction.set(counterRef, { customer: newCount }, { merge: true });
+          if (params.phoneRegistry?.phone) {
+            const phoneRef = doc(targetDb, "userPhones", params.phoneRegistry.phone);
+            transaction.set(phoneRef, { uid: params.phoneRegistry.uid });
+          }
+          transaction.set(userRef, {
+            ...params.profileData,
+            displayId,
+            id: params.uid,
+          });
+
+          return displayId;
+        });
+      } catch (err: any) {
+        const retryable =
+          err?.code === "aborted" || err?.code === "failed-precondition";
+        if (retryable && attempt < maxRetries) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, attempt * 60 + Math.random() * 40),
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new Error("Failed to allocate customer display ID and profile after retries");
+  }
+
+  /**
+   * Atomically allocates the next customer MP-XXX displayId in settings/userCounters
+   * and assigns it to an existing /users/{uid} document (preserving idempotency if
+   * displayId was already set concurrently).
+   */
+  async assignMissingCustomerDisplayId(
+    uid: string,
+    extraUpdates: Record<string, any> = {},
+    firestoreDb: Firestore = db,
+  ): Promise<string> {
+    const counterRef = doc(firestoreDb, "settings", "userCounters");
+    const userRef = doc(firestoreDb, "users", uid);
+    const maxRetries = 5;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        return await runTransaction(firestoreDb, async (transaction) => {
+          const userSnap = await transaction.get(userRef);
+          const existingData = userSnap.exists() ? userSnap.data() : null;
+          if (existingData && typeof existingData.displayId === "string" && existingData.displayId) {
+            if (Object.keys(extraUpdates).length > 0) {
+              transaction.update(userRef, {
+                ...extraUpdates,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            return existingData.displayId;
+          }
+
+          const counterDoc = await transaction.get(counterRef);
+          let count = 0;
+
+          if (counterDoc.exists()) {
+            const data = counterDoc.data();
+            if (
+              "customer" in data &&
+              typeof data["customer"] === "number" &&
+              Number.isInteger(data["customer"]) &&
+              data["customer"] >= 0
+            ) {
+              count = data["customer"];
+            }
+          }
+
+          const newCount = count + 1;
+          const displayId = `MP-${newCount.toString().padStart(3, "0")}`;
+
+          transaction.set(counterRef, { customer: newCount }, { merge: true });
+          transaction.update(userRef, {
+            ...extraUpdates,
+            displayId,
+            updatedAt: serverTimestamp(),
+          });
+
+          return displayId;
+        });
+      } catch (err: any) {
+        const retryable =
+          err?.code === "aborted" || err?.code === "failed-precondition";
+        if (retryable && attempt < maxRetries) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, attempt * 60 + Math.random() * 40),
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new Error("Failed to backfill customer display ID after retries");
   }
 
   /**

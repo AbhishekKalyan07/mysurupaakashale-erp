@@ -600,11 +600,14 @@ class SubscriptionService {
     const { db } = await import("@/shared/lib/firebase");
     const batch = writeBatch(db);
     const subRef = doc(db, "subscriptions", subscription.id);
-    const auditId = `unpaid_act_${subscription.id}_${subscription.startDate}`;
+    const nextUnpaidActivationCount =
+      (((subscription as any).unpaidActivationCount as number) || 0) + 1;
+    const auditId = `unpaid_act_${subscription.id}_${subscription.startDate}_${nextUnpaidActivationCount}`;
     const auditRef = doc(db, "auditLogs", auditId);
 
     batch.update(subRef, {
       status: "active",
+      unpaidActivationCount: nextUnpaidActivationCount,
       updatedAt: serverTimestamp(),
     });
 

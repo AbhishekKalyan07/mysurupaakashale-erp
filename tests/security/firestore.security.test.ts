@@ -1793,9 +1793,12 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
     it('DENY: Customer cannot tamper deliveryPartnerId, kitchenId, or non-owned address on order update', async () => {
       await env.withSecurityRulesDisabled(async (ctx) => {
         const db = ctx.firestore();
-        await updateDoc(doc(db, 'users', CUSTOMER_A_UID), { addressIds: ['addr-a'] });
+        await updateDoc(doc(db, 'users', CUSTOMER_A_UID), { addressIds: ['addr-a', 'addr-a2'] });
         await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-a'), {
           id: 'addr-a', line1: '1 Main', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
+        });
+        await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-a2'), {
+          id: 'addr-a2', line1: '9 Cross', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
         });
         await setDoc(doc(db, 'users', CUSTOMER_B_UID, 'addresses', 'addr-b'), {
           id: 'addr-b', line1: '2 Main', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
@@ -1841,14 +1844,16 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
         deliveryPartnerId: null,
         updatedAt: new Date(),
       }));
-      // 4. Valid routing update preserving deliveryPartnerId succeeds
+      // 4. Valid routing update switches to second owned address while preserving deliveryPartnerId
       await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-routing-a'), {
-        deliveryAddressId: 'addr-a',
+        deliveryAddressId: 'addr-a2',
         zoneId: 'zone-1',
         kitchenId: 'kitchen-1',
         deliveryPartnerId: DELIVERY_UID,
         updatedAt: new Date(),
       }));
+      const updatedOrdSnap = await getDoc(doc(custDb, 'orders', 'ord-routing-a'));
+      expect(updatedOrdSnap.data()?.deliveryAddressId).toBe('addr-a2');
     });
 
     it('ALLOW/DENY: Customer selectedOptionId update on order validates mealPlans slot options', async () => {
@@ -2004,6 +2009,22 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
       await assertFails(getDoc(doc(driverBDb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
       await assertSucceeds(getDoc(doc(driverADb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
       await assertSucceeds(getDoc(doc(accountsDb, 'dailyDeliveryStates', '2025-01-15', 'driverSessions', DELIVERY_UID)));
+    });
+
+    it('DENY: Customer cannot self-assign deliveryPartnerId on user profile create to read partner profile', async () => {
+      const attackerDb = env.authenticatedContext('self-reg-attacker').firestore();
+      await assertFails(setDoc(doc(attackerDb, 'users', 'self-reg-attacker'), {
+        id: 'self-reg-attacker',
+        role: 'customer',
+        deliveryPartnerId: DELIVERY_UID,
+        isActive: true,
+      }));
+      await assertFails(setDoc(doc(attackerDb, 'users', 'self-reg-attacker-2'), {
+        id: 'self-reg-attacker-2',
+        role: 'customer',
+        mealDeliveryPartners: { lunch: DELIVERY_UID },
+        isActive: true,
+      }));
     });
 
     it('DENY: Customer with existing displayId cannot spam settings/userCounters increments', async () => {

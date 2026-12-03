@@ -47,6 +47,8 @@ export function ManualPaymentPanel({
   invoiceId,
   amount,
   purpose,
+  isSubmittingExternal = false,
+  onSubmittingChange,
   onClose,
   onSuccess,
 }: {
@@ -54,6 +56,8 @@ export function ManualPaymentPanel({
   invoiceId?: string;
   amount: number;
   purpose?: "usage" | "security_deposit";
+  isSubmittingExternal?: boolean;
+  onSubmittingChange?: (invoiceId: string, submitting: boolean) => void;
   onClose?: () => void;
   onSuccess?: () => void;
 }) {
@@ -148,8 +152,11 @@ export function ManualPaymentPanel({
     reader.readAsDataURL(file);
   };
 
+  const isBusy = isUploading || submitPayment.isPending || isSubmittingExternal;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     if (form.paymentMethod !== "cash" && !form.referenceNumber.trim()) {
       toast.error("Please enter the transaction reference / UTR number.");
       return;
@@ -157,6 +164,9 @@ export function ManualPaymentPanel({
 
     try {
       setIsUploading(true);
+      if (invoiceId) {
+        onSubmittingChange?.(invoiceId, true);
+      }
       let screenshotUrl: string | null = null;
       if (screenshotFile) {
         const { uploadPaymentScreenshot } =
@@ -185,10 +195,11 @@ export function ManualPaymentPanel({
       console.error("[ManualPaymentPanel] Payment submission failed:", err);
     } finally {
       setIsUploading(false);
+      if (invoiceId) {
+        onSubmittingChange?.(invoiceId, false);
+      }
     }
   };
-
-  const isBusy = isUploading || submitPayment.isPending;
 
   return (
     <Card className="border-2 border-amber-400 bg-amber-50/60 p-6 mb-6">

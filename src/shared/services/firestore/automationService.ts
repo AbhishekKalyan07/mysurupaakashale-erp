@@ -5,6 +5,7 @@ import {
   where,
   getDocs,
   collection,
+  collectionGroup,
   serverTimestamp,
   writeBatch,
 } from "firebase/firestore";
@@ -505,8 +506,8 @@ export class AutomationService {
         console.log(`[automationService] Backing up collection "${coll}"...`);
         const snap = await getDocs(collection(db, coll));
         const docs = snap.docs.map((d) => ({
-          id: d.id,
           ...d.data(),
+          id: d.id,
         }));
         backupData[coll] = docs;
         counts[coll] = docs.length;
@@ -538,25 +539,38 @@ export class AutomationService {
     ];
 
     for (const spec of subcollectionSpecs) {
-      const parents = backupData[spec.parentColl] || [];
       const subDocs: any[] = [];
-      const CHUNK_SIZE = 20;
       try {
-        for (let i = 0; i < parents.length; i += CHUNK_SIZE) {
-          const chunk = parents.slice(i, i + CHUNK_SIZE);
-          const snaps = await Promise.all(
-            chunk.map(async (parentDoc) => {
-              const subSnap = await getDocs(
-                collection(db, spec.parentColl, parentDoc.id, spec.subColl),
-              );
-              return subSnap.docs.map((sd) => ({
-                id: sd.id,
-                parentId: parentDoc.id,
-                ...sd.data(),
-              }));
-            }),
-          );
-          snaps.forEach((arr) => subDocs.push(...arr));
+        if (spec.subColl === "ledger") {
+          // Enumerate via collectionGroup so ledger entries remain backed up even if
+          // a parent user document was removed by an administrative wipe/deletion path.
+          const cgSnap = await getDocs(collectionGroup(db, "ledger"));
+          cgSnap.docs.forEach((sd) => {
+            subDocs.push({
+              ...sd.data(),
+              id: sd.id,
+              parentId: sd.ref.parent?.parent?.id ?? null,
+            });
+          });
+        } else {
+          const parents = backupData[spec.parentColl] || [];
+          const CHUNK_SIZE = 20;
+          for (let i = 0; i < parents.length; i += CHUNK_SIZE) {
+            const chunk = parents.slice(i, i + CHUNK_SIZE);
+            const snaps = await Promise.all(
+              chunk.map(async (parentDoc) => {
+                const subSnap = await getDocs(
+                  collection(db, spec.parentColl, parentDoc.id, spec.subColl),
+                );
+                return subSnap.docs.map((sd) => ({
+                  ...sd.data(),
+                  id: sd.id,
+                  parentId: parentDoc.id,
+                }));
+              }),
+            );
+            snaps.forEach((arr) => subDocs.push(...arr));
+          }
         }
         backupData[spec.key] = subDocs;
         counts[spec.key] = subDocs.length;

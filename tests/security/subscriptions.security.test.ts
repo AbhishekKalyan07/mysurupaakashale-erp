@@ -746,6 +746,22 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
         autoRenew: true,
         updatedAt: new Date(),
       });
+      await setDoc(doc(db, 'subscriptions', 'sub-active-cust-unskip'), {
+        id: 'sub-active-cust-unskip',
+        customerId: CUSTOMER_UID,
+        planId: 'plan-1',
+        planTier: 'standard',
+        quantity: 1,
+        pricePerDaySnapshot: 100,
+        deliveryAddressId: 'addr-1',
+        zoneId: 'zone-1',
+        mealPreferences: [{ mealType: 'lunch', selectedOptionId: null }],
+        status: 'active',
+        startDate: '2026-10-01',
+        billingCycle: 'monthly',
+        autoRenew: true,
+        updatedAt: new Date(),
+      });
     });
 
     const inactiveDb = env.authenticatedContext(INACTIVE_CUST).firestore();
@@ -753,8 +769,18 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
       customerId: INACTIVE_CUST,
       subscriptionId: 'sub-inactive-cust',
       date: '2099-12-31',
-      mealType: 'lunch',
+      mealTypes: ['lunch'],
       status: 'pending',
+      createdAt: new Date(),
+    }));
+    const activeDb = env.authenticatedContext(CUSTOMER_UID).firestore();
+    await assertSucceeds(setDoc(doc(activeDb, 'unskipRequests', 'unskip-active'), {
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active-cust-unskip',
+      date: '2099-12-31',
+      mealTypes: ['lunch'],
+      status: 'pending',
+      createdAt: new Date(),
     }));
     await assertFails(updateDoc(doc(inactiveDb, 'subscriptions', 'sub-inactive-cust'), {
       status: 'paused',

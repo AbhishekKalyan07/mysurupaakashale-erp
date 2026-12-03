@@ -28,7 +28,17 @@ export default defineConfig(({ mode }) => {
     // Keep memory usage predictable on developer machines and CI runners.
     fileParallelism: false,
     maxWorkers: 2,
-    exclude: ['node_modules', 'dist', 'tests/e2e/**', 'tests/security/**', 'functions/**', '**/*.int.test.ts'],
+    exclude: [
+      'node_modules',
+      'dist',
+      'tests/e2e/**',
+      'tests/security/**',
+      'tests/active-backend/delivery-e2e.test.ts',
+      'tests/active-backend/firestore-rules.test.ts',
+      'tests/active-backend/payroll-e2e.test.ts',
+      'functions/**',
+      '**/*.int.test.ts',
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

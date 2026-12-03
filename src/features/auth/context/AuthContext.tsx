@@ -70,9 +70,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
     return null;
   });
   const preservedErrorRef = useRef<string | null>(null);
+  const hasRestoredErrorRef = useRef<boolean>(error !== null);
   const backfillingDisplayIdRef = useRef<Set<string>>(new Set());
   const prevUidRef = useRef<string | null>(init.uid);
   const latestAuthUserRef = useRef<FirebaseUser | null>(null);
+  const deferredAuthEventRef = useRef<{
+    deferred: boolean;
+    user: FirebaseUser | null;
+  }>({ deferred: false, user: null });
+  const authTransitionGenRef = useRef<number>(0);
+  const isAwaitingProfileRef = useRef<boolean>(false);
 
   // 0. Handle Google Sign-In Redirects (PWA/Mobile)
   useEffect(() => {
@@ -119,6 +126,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     };
 
     const processAuthUser = (user: FirebaseUser | null) => {
+      const transitionGen = ++authTransitionGenRef.current;
       const previousUid = prevUidRef.current;
 
       if (!user) {
@@ -132,11 +140,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
         setFirebaseUser(null);
         setRole(null);
+        roleRef.current = null;
         setProfile(null);
         setStatus("unauthenticated");
 
         if (hadActiveUser && typeof clearFirestorePersistence === "function") {
           void clearFirestorePersistence().then((wasTerminated) => {
+            if (
+              authTransitionGenRef.current !== transitionGen ||
+              latestAuthUserRef.current !== null
+            ) {
+              return;
+            }
             if (wasTerminated && typeof window !== "undefined") {
               const pathname = window.location.pathname;
               // Always reload when Firestore was terminated so BaseRepository singletons
@@ -159,9 +174,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
       }
 
       if (previousUid && previousUid !== user.uid) {
+        setProfile(null);
+        setRole(null);
+        roleRef.current = null;
         clearSessionCaches();
         if (typeof clearFirestorePersistence === "function") {
           void clearFirestorePersistence().then((wasTerminated) => {
+            if (
+              authTransitionGenRef.current !== transitionGen ||
+              latestAuthUserRef.current?.uid !== user.uid
+            ) {
+              return;
+            }
             if (wasTerminated && typeof window !== "undefined") {
               window.location.reload();
             }
@@ -201,6 +225,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       (user) => {
         latestAuthUserRef.current = user;
         if (user) {
+          hasRestoredErrorRef.current = false;
           preservedErrorRef.current = null;
           try {
             if (typeof sessionStorage !== "undefined") {
@@ -208,7 +233,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             }
           } catch {}
           setError(null);
-        } else if (!preservedErrorRef.current) {
+        } else if (!preservedErrorRef.current && !hasRestoredErrorRef.current) {
           setError(null);
         }
 
@@ -219,9 +244,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
           typeof isAuthTransactionPending === "function" &&
           isAuthTransactionPending()
         ) {
+          deferredAuthEventRef.current = { deferred: true, user };
           return;
         }
 
+        deferredAuthEventRef.current = { deferred: false, user: null };
         processAuthUser(user);
       },
       (err) => {
@@ -236,9 +263,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         ? subscribeAuthTransaction(() => {
             if (
               typeof isAuthTransactionPending === "function" &&
-              !isAuthTransactionPending()
+              !isAuthTransactionPending() &&
+              deferredAuthEventRef.current.deferred
             ) {
-              processAuthUser(latestAuthUserRef.current);
+              const deferredUser = deferredAuthEventRef.current.user;
+              deferredAuthEventRef.current = { deferred: false, user: null };
+              processAuthUser(deferredUser);
             }
           })
         : () => {};
@@ -306,12 +336,26 @@ export function AuthProvider({ children }: AuthProviderProps) {
       }, 20000);
     };
 
+    isAwaitingProfileRef.current = true;
     scheduleProfileTimeout();
-    const handlePopState = () => {
+    const handleRouteChange = () => {
+      if (!isAwaitingProfileRef.current) return;
       scheduleProfileTimeout();
     };
+    let originalPushState: typeof window.history.pushState | null = null;
+    let originalReplaceState: typeof window.history.replaceState | null = null;
     if (typeof window !== "undefined") {
-      window.addEventListener("popstate", handlePopState);
+      window.addEventListener("popstate", handleRouteChange);
+      originalPushState = window.history.pushState;
+      originalReplaceState = window.history.replaceState;
+      window.history.pushState = function (...args) {
+        originalPushState!.apply(this, args);
+        handleRouteChange();
+      };
+      window.history.replaceState = function (...args) {
+        originalReplaceState!.apply(this, args);
+        handleRouteChange();
+      };
     }
 
     if (import.meta.env.DEV) {
@@ -324,6 +368,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
           console.log("[auth] Received profile data:", data);
         }
         if (data && data.isActive === false) {
+          isAwaitingProfileRef.current = false;
           if (timeoutId) clearTimeout(timeoutId);
           abortWithPreservedError(
             "Your account has been deactivated. Please contact support.",
@@ -334,29 +379,41 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setProfile(data);
 
         if (data) {
-          // Automatic backfill: if the user document lacks a displayId, generate and persist it
+          // Automatic backfill: if the user document lacks a displayId, allocate and persist it atomically
           if (
             !data.displayId &&
             data.role === "customer" &&
-            typeof userRepository.generateNextDisplayId === "function" &&
-            typeof userRepository.update === "function" &&
             !backfillingDisplayIdRef.current.has(uid)
           ) {
-            backfillingDisplayIdRef.current.add(uid);
-            userRepository
-              .generateNextDisplayId(data.role, data.fullName)
-              .then(async (newDisplayId) => {
-                await userRepository.update(uid, {
-                  displayId: newDisplayId,
-                } as any);
-              })
-              .catch((err) => {
-                backfillingDisplayIdRef.current.delete(uid);
-                console.error("[auth] Failed to backfill displayId for user:", err);
-              });
+            if (typeof userRepository.assignMissingCustomerDisplayId === "function") {
+              backfillingDisplayIdRef.current.add(uid);
+              userRepository
+                .assignMissingCustomerDisplayId(uid)
+                .catch((err) => {
+                  backfillingDisplayIdRef.current.delete(uid);
+                  console.error("[auth] Failed to backfill displayId for user:", err);
+                });
+            } else if (
+              typeof userRepository.generateNextDisplayId === "function" &&
+              typeof userRepository.update === "function"
+            ) {
+              backfillingDisplayIdRef.current.add(uid);
+              userRepository
+                .generateNextDisplayId(data.role, data.fullName)
+                .then(async (newDisplayId) => {
+                  await userRepository.update(uid, {
+                    displayId: newDisplayId,
+                  } as any);
+                })
+                .catch((err) => {
+                  backfillingDisplayIdRef.current.delete(uid);
+                  console.error("[auth] Failed to backfill displayId for user:", err);
+                });
+            }
           }
 
           if (!isRole(data.role)) {
+            isAwaitingProfileRef.current = false;
             if (timeoutId) clearTimeout(timeoutId);
             abortWithPreservedError(
               `Invalid or missing role on profile: ${data.role}`,
@@ -364,6 +421,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
             return;
           }
 
+          isAwaitingProfileRef.current = false;
           if (timeoutId) clearTimeout(timeoutId);
           // Persist the authoritative role to cache for the next cold boot
           try {
@@ -390,6 +448,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
       },
       (err) => {
+        isAwaitingProfileRef.current = false;
         if (timeoutId) clearTimeout(timeoutId);
         console.error("[auth] Failed to subscribe to user profile:", err);
         setError("Could not load your profile.");
@@ -397,9 +456,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
       },
     );
     return () => {
+      isAwaitingProfileRef.current = false;
       if (timeoutId) clearTimeout(timeoutId);
       if (typeof window !== "undefined") {
-        window.removeEventListener("popstate", handlePopState);
+        window.removeEventListener("popstate", handleRouteChange);
+        if (originalPushState) {
+          window.history.pushState = originalPushState;
+        }
+        if (originalReplaceState) {
+          window.history.replaceState = originalReplaceState;
+        }
       }
       unsubscribe();
     };

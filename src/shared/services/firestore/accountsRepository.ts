@@ -294,6 +294,7 @@ export class AccountsRepository {
     reason: string,
     adminUid: string,
     adminName = "Admin",
+    actorRole: string = "admin",
   ): Promise<void> {
     if (!invoiceId) throw new Error("Invoice ID is required");
     if (!reason || !reason.trim()) throw new Error("Void reason is mandatory");
@@ -326,7 +327,7 @@ export class AccountsRepository {
       await auditRepository.logAction(
         "invoice_voided",
         adminUid,
-        "admin",
+        actorRole,
         adminName,
         invoiceId,
         "invoice",
@@ -349,6 +350,7 @@ export class AccountsRepository {
     notes?: string;
     adminUid: string;
     adminName?: string;
+    actorRole?: string;
   }): Promise<string> {
     const {
       invoiceId,
@@ -359,6 +361,7 @@ export class AccountsRepository {
       notes = null,
       adminUid,
       adminName = "Admin",
+      actorRole = "admin",
     } = params;
 
     if (!invoiceId) throw new Error("Invoice ID is required");
@@ -452,7 +455,7 @@ export class AccountsRepository {
       await auditRepository.logAction(
         "offline_payment_recorded",
         adminUid,
-        "admin",
+        actorRole,
         adminName,
         paymentId,
         "payment",

@@ -1667,6 +1667,48 @@ withEmulator('🔐 Phase E3 — Admin-Assisted Subscription Security Rules', () 
     await assertFails(batch.commit());
   });
 
+  it('ALLOW: Repeated unpaid activation with unchanged startDate succeeds using monotonic unpaidActivationCount suffix', async (ctx) => {
+    if (!env) return ctx.skip();
+    const firstAuditId = 'unpaid_act_sub-repeat-unpaid_2026-10-01_1';
+    const secondAuditId = 'unpaid_act_sub-repeat-unpaid_2026-10-01_2';
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'subscriptions', 'sub-repeat-unpaid'), makeValidSubscription('sub-repeat-unpaid', CUSTOMER_A_UID, {
+        status: 'pending_payment',
+        latestPaymentId: null,
+        unpaidActivationCount: 1,
+      }));
+      await setDoc(doc(db, 'auditLogs', firstAuditId), {
+        action: 'admin_subscription_unpaid_activation',
+        performedBy: ADMIN_UID,
+        performedByRole: 'admin',
+        entityType: 'subscription',
+        entityId: 'sub-repeat-unpaid',
+        details: { customerId: CUSTOMER_A_UID, unpaidConfirmed: true },
+        timestamp: new Date(),
+      });
+    });
+
+    const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+    const batch = writeBatch(adminDb);
+    batch.update(doc(adminDb, 'subscriptions', 'sub-repeat-unpaid'), {
+      status: 'active',
+      unpaidActivationCount: 2,
+      updatedAt: new Date(),
+    });
+    batch.set(doc(adminDb, 'auditLogs', secondAuditId), {
+      action: 'admin_subscription_unpaid_activation',
+      performedBy: ADMIN_UID,
+      performedByRole: 'admin',
+      entityType: 'subscription',
+      entityId: 'sub-repeat-unpaid',
+      details: { customerId: CUSTOMER_A_UID, unpaidConfirmed: true },
+      timestamp: new Date(),
+    });
+
+    await assertSucceeds(batch.commit());
+  });
+
   it('DENY: Customer cannot transition pending_payment subscription to active directly', async (ctx) => {
     if (!env) return ctx.skip();
     await env.withSecurityRulesDisabled(async (context) => {

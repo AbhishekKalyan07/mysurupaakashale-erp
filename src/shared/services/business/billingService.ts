@@ -327,17 +327,13 @@ class BillingService {
     );
     await Promise.all(
       separateAddonInvoiceIds.map(async (sepInvId) => {
-        try {
-          const sepSnap = await getDoc(doc(db, "invoices", sepInvId));
-          if (sepSnap?.exists?.()) {
-            const sepData = sepSnap.data() as any;
-            const isValid =
-              sepData?.status !== "void" && sepData?.status !== "cancelled";
-            separateInvoiceValidMap.set(sepInvId, isValid);
-          } else {
-            separateInvoiceValidMap.set(sepInvId, false);
-          }
-        } catch {
+        const sepSnap = await getDoc(doc(db, "invoices", sepInvId));
+        if (sepSnap?.exists?.()) {
+          const sepData = sepSnap.data() as any;
+          const isValid =
+            sepData?.status !== "void" && sepData?.status !== "cancelled";
+          separateInvoiceValidMap.set(sepInvId, isValid);
+        } else {
           separateInvoiceValidMap.set(sepInvId, false);
         }
       }),
@@ -401,18 +397,43 @@ class BillingService {
       }
 
       if (key) {
-        const dailyQuantity =
-          uniqueStandardOrders.find(
-            (o) => typeof o.mealQuantity === "number" && o.mealQuantity > 0,
-          )?.mealQuantity ??
-          subscription.quantity ??
-          1;
-        standardTotal += pricingService.calculateAggregatedAmount(
-          subscription,
-          key,
-          dailyQuantity,
-          date,
-        );
+        // Decompose daily meal quantities into uniform-quantity layers so equal quantities
+        // use the combined bundle rate and unequal quantities (e.g. lunch=2, dinner=1)
+        // bill each meal accurately regardless of order array ordering.
+        const remainingQtyByMeal: Record<"breakfast" | "lunch" | "dinner", number> = {
+          breakfast: 0,
+          lunch: 0,
+          dinner: 0,
+        };
+        for (const o of uniqueStandardOrders) {
+          const mt = o.mealType as "breakfast" | "lunch" | "dinner";
+          if (mt === "breakfast" || mt === "lunch" || mt === "dinner") {
+            remainingQtyByMeal[mt] =
+              typeof o.mealQuantity === "number" && o.mealQuantity > 0
+                ? o.mealQuantity
+                : (subscription.quantity ?? 1);
+          }
+        }
+        const canonicalMeals: Array<"breakfast" | "lunch" | "dinner"> = [
+          "breakfast",
+          "lunch",
+          "dinner",
+        ];
+        while (true) {
+          const activeMeals = canonicalMeals.filter((m) => remainingQtyByMeal[m] > 0);
+          if (activeMeals.length === 0) break;
+          const layerQty = Math.min(...activeMeals.map((m) => remainingQtyByMeal[m]));
+          const layerKey = activeMeals.join("_");
+          standardTotal += pricingService.calculateAggregatedAmount(
+            subscription,
+            layerKey,
+            layerQty,
+            date,
+          );
+          for (const m of activeMeals) {
+            remainingQtyByMeal[m] -= layerQty;
+          }
+        }
       }
     }
 

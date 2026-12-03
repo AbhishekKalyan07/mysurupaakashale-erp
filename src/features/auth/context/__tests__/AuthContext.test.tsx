@@ -432,4 +432,61 @@ describe("AuthContext - Strict Firestore Resolution", () => {
       sessionStorage.clear();
     }
   });
+
+  it("16. retains sessionStorage restored error across initial signed-out auth callback", async () => {
+    sessionStorage.setItem("auth_preserved_error", "Restored deactivated error");
+    renderComponent();
+
+    act(() => {
+      authStateCallback(null);
+    });
+
+    expect(getError()).toBe("Restored deactivated error");
+    sessionStorage.clear();
+  });
+
+  it("17. clears prior role and profile immediately when UID switches without cache hit", () => {
+    renderComponent();
+
+    act(() => {
+      authStateCallback({ uid: "user-a" });
+    });
+    act(() => {
+      firestoreCallback({ id: "user-a", role: "admin", isActive: true });
+    });
+    expect(getRole()).toBe("admin");
+    expect(getStatus()).toBe("authenticated");
+
+    act(() => {
+      authStateCallback({ uid: "user-b" });
+    });
+    expect(getStatus()).toBe("loading");
+    expect(getRole()).toBe("none");
+  });
+
+  it("18. popstate does not restart missing-profile timeout after profile has loaded", async () => {
+    vi.useFakeTimers();
+    const { signOutUser } = await import("../../services/authService");
+    try {
+      renderComponent();
+
+      act(() => {
+        authStateCallback({ uid: "user-loaded" });
+      });
+      act(() => {
+        firestoreCallback({ id: "user-loaded", role: "customer", displayId: "MP-001", isActive: true });
+      });
+
+      act(() => {
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(25000);
+      });
+
+      expect(signOutUser).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

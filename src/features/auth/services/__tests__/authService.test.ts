@@ -79,6 +79,8 @@ vi.mock("@/shared/services/firestore/userRepository", () => ({
     create: vi.fn(),
     update: vi.fn(),
     generateNextDisplayId: vi.fn(),
+    createCustomerProfileWithDisplayId: vi.fn(),
+    assignMissingCustomerDisplayId: vi.fn(),
   },
 }));
 
@@ -115,6 +117,8 @@ describe("authService - signUpCustomer Failure Injections", () => {
     mockGetDoc.mockResolvedValue({ exists: () => false }); // Phone does not exist by default
 
     vi.mocked(userRepository.generateNextDisplayId).mockResolvedValue("MP-001");
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockResolvedValue("MP-001");
+    vi.mocked(userRepository.assignMissingCustomerDisplayId).mockResolvedValue("MP-001");
 
     mockBatch = {
       set: vi.fn(),
@@ -128,7 +132,9 @@ describe("authService - signUpCustomer Failure Injections", () => {
   });
 
   it("cleans up and deletes Auth user if phone already exists", async () => {
-    mockBatch.commit.mockRejectedValue({ code: "permission-denied" });
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce({
+      code: "permission-denied",
+    });
 
     await expect(
       signUpCustomer("test@test.com", "password", "Test User", "+1234567890"),
@@ -137,8 +143,8 @@ describe("authService - signUpCustomer Failure Injections", () => {
     expect(mockUserDelete).toHaveBeenCalledTimes(1);
   });
 
-  it("cleans up and deletes Auth user if generateNextDisplayId throws an error", async () => {
-    vi.mocked(userRepository.generateNextDisplayId).mockRejectedValueOnce(
+  it("cleans up and deletes Auth user if atomic customer profile/ID creation throws an error", async () => {
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
       new Error("ID generation failed"),
     );
 
@@ -157,12 +163,14 @@ describe("authService - signUpCustomer Failure Injections", () => {
     ).rejects.toThrow("Profile update failed");
 
     expect(mockUserDelete).toHaveBeenCalledTimes(1);
-    // Batch commit shouldn't be called because updateProfile failed before batch was created
-    expect(mockBatch.commit).not.toHaveBeenCalled();
+    // Profile transaction shouldn't run because updateProfile failed first
+    expect(userRepository.createCustomerProfileWithDisplayId).not.toHaveBeenCalled();
   });
 
   it("cleans up and deletes Auth user if batch commit throws an error", async () => {
-    mockBatch.commit.mockRejectedValue(new Error("Batch commit failed"));
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
+      new Error("Batch commit failed"),
+    );
 
     await expect(
       signUpCustomer("test@test.com", "password", "Test User", "9876543210"),
@@ -172,7 +180,9 @@ describe("authService - signUpCustomer Failure Injections", () => {
   });
 
   it("signs out the user if credential.user.delete() fails during cleanup", async () => {
-    mockBatch.commit.mockRejectedValue(new Error("Batch commit failed"));
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
+      new Error("Batch commit failed"),
+    );
     mockUserDelete.mockRejectedValue(
       new Error("Auth user deletion failed (requires recent login)"),
     );
@@ -223,6 +233,8 @@ describe("authService - additional helper functions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetDoc.mockResolvedValue({ exists: () => false });
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockResolvedValue("MP-001");
+    vi.mocked(userRepository.assignMissingCustomerDisplayId).mockResolvedValue("MP-001");
 
 
     const mockBatch = {
@@ -294,11 +306,9 @@ describe("authService - additional helper functions", () => {
       signUpWithGoogle(mockGUser, "9876543210", "pass"),
     ).rejects.toThrow("Google account is missing an email address.");
 
-    const mockFailingBatch = {
-      set: vi.fn(),
-      commit: vi.fn().mockRejectedValue(new Error("Tx fail")),
-    };
-    (mockWriteBatch as any).mockReturnValue(mockFailingBatch);
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
+      new Error("Tx fail"),
+    );
     const mockGUser2 = {
       uid: "g123",
       email: "g@test.com",
@@ -308,11 +318,9 @@ describe("authService - additional helper functions", () => {
       signUpWithGoogle(mockGUser2, "9876543210", "pass"),
     ).rejects.toThrow("Tx fail");
 
-    const mockPermissionDeniedBatch = {
-      set: vi.fn(),
-      commit: vi.fn().mockRejectedValue({ code: "permission-denied" }),
-    };
-    (mockWriteBatch as any).mockReturnValue(mockPermissionDeniedBatch);
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce({
+      code: "permission-denied",
+    });
     const mockGUser3 = {
       uid: "g123",
       email: "g@test.com",
@@ -429,7 +437,7 @@ describe("authService - additional helper functions", () => {
     const result = await handleGoogleRedirectResult();
     expect(result).toEqual(mockCred);
     expect(userRepository.getById).toHaveBeenCalledWith("redir-123");
-    expect(userRepository.create).toHaveBeenCalled();
+    expect(userRepository.createCustomerProfileWithDisplayId).toHaveBeenCalled();
   });
 
   it("handleGoogleRedirectResult updates profile if existing and returns credential", async () => {

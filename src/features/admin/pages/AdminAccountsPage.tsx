@@ -239,12 +239,13 @@ export function AdminAccountsPage() {
         voidReason.trim(),
         currentUser?.uid || "admin",
         currentUser?.displayName || "Admin",
+        role || "admin",
       );
       if (currentUser) {
         await auditRepository.logAction(
           "invoice_voided",
           currentUser.uid,
-          "admin",
+          role || "admin",
           currentUser.displayName || "Admin",
           voidInvoiceTarget.id,
           "invoice",
@@ -286,13 +287,14 @@ export function AdminAccountsPage() {
         notes: offlineNotes.trim() || undefined,
         adminUid: currentUser?.uid || "admin",
         adminName: currentUser?.displayName || "Admin Staff",
+        actorRole: role || "admin",
       });
 
       if (currentUser) {
         await auditRepository.logAction(
           "offline_payment_recorded",
           currentUser.uid,
-          "admin",
+          role || "admin",
           currentUser.displayName || "Admin",
           offlinePaymentTarget.id,
           "payment",

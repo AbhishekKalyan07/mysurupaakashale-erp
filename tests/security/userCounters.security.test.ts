@@ -11,6 +11,7 @@ import {
   updateDoc,
   deleteDoc,
   runTransaction,
+  writeBatch,
 } from "firebase/firestore";
 
 let testEnv: RulesTestEnvironment;
@@ -60,29 +61,64 @@ describe("Security Rules: settings/userCounters (continuous customer counter)", 
     expect(snap.data()?.customer).toBe(5);
   });
 
-  it("3. first customer initializes the continuous counter to 1", async () => {
+  it("3. first customer initializes the continuous counter to 1 atomically with profile", async () => {
+    const customer = testEnv.authenticatedContext("cust1", { role: "customer" });
+    const db = customer.firestore();
+    const ref = doc(db, "settings/userCounters");
+    const batch = writeBatch(db);
+    batch.set(ref, { customer: 1 });
+    batch.set(doc(db, "users/cust1"), {
+      id: "cust1",
+      role: "customer",
+      displayId: "MP-001",
+      isActive: true,
+    });
+
+    await expect(batch.commit()).resolves.not.toThrow();
+  });
+
+  it("3b. standalone counter increment without atomic displayId assignment on caller profile is denied", async () => {
     const customer = testEnv.authenticatedContext("cust1", { role: "customer" });
     const ref = doc(customer.firestore(), "settings/userCounters");
 
-    await expect(setDoc(ref, { customer: 1 })).resolves.not.toThrow();
+    await expect(setDoc(ref, { customer: 1 })).rejects.toThrow();
   });
 
   it("4. customer cannot initialize the counter with a value other than 1", async () => {
     const customer = testEnv.authenticatedContext("cust1", { role: "customer" });
-    const ref = doc(customer.firestore(), "settings/userCounters");
+    const db = customer.firestore();
+    const ref = doc(db, "settings/userCounters");
 
-    await expect(setDoc(ref, { customer: 2 })).rejects.toThrow();
-    await expect(setDoc(ref, { customer: 0 })).rejects.toThrow();
-    await expect(setDoc(ref, { customer: -1 })).rejects.toThrow();
+    const attemptInit = async (val: number, displayId: string) => {
+      const batch = writeBatch(db);
+      batch.set(ref, { customer: val });
+      batch.set(doc(db, "users/cust1"), { id: "cust1", role: "customer", displayId, isActive: true });
+      return batch.commit();
+    };
+
+    await expect(attemptInit(2, "MP-002")).rejects.toThrow();
+    await expect(attemptInit(0, "MP-000")).rejects.toThrow();
+    await expect(attemptInit(-1, "MP--1")).rejects.toThrow();
   });
 
-  it("5. existing counter increments by exactly 1", async () => {
+  it("5. existing counter increments by exactly 1 atomically with profile backfill", async () => {
     await seedCounters({ customer: 5 });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/cust1"), {
+        id: "cust1",
+        role: "customer",
+        isActive: true,
+      });
+    });
 
     const customer = testEnv.authenticatedContext("cust1", { role: "customer" });
-    const ref = doc(customer.firestore(), "settings/userCounters");
+    const db = customer.firestore();
+    const ref = doc(db, "settings/userCounters");
+    const batch = writeBatch(db);
+    batch.update(ref, { customer: 6 });
+    batch.update(doc(db, "users/cust1"), { displayId: "MP-006" });
 
-    await expect(updateDoc(ref, { customer: 6 })).resolves.not.toThrow();
+    await expect(batch.commit()).resolves.not.toThrow();
   });
 
   it("6. customer cannot increment by 2", async () => {
@@ -189,40 +225,45 @@ describe("Security Rules: settings/userCounters (continuous customer counter)", 
     ).rejects.toThrow();
   });
 
-  it("15. real client runTransaction (same code path as generateNextDisplayId) allocates MP numbers", async () => {
+  it("15. real client runTransaction atomically allocates MP numbers and updates profile", async () => {
     await seedCounters({ customer: 3 });
 
-    const customer = testEnv.authenticatedContext("cust1", { role: "customer" });
-    const db = customer.firestore();
-    const ref = doc(db, "settings/userCounters");
-
-    const allocate = () =>
-      runTransaction(db, async (tx) => {
+    const allocateForUser = (uid: string) => {
+      const customer = testEnv.authenticatedContext(uid, { role: "customer" });
+      const db = customer.firestore();
+      const ref = doc(db, "settings/userCounters");
+      const userRef = doc(db, "users", uid);
+      return runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         const next = (snap.exists() ? (snap.data().customer as number) : 0) + 1;
+        const displayId = `MP-${String(next).padStart(3, "0")}`;
         tx.set(ref, { customer: next }, { merge: true });
-        return `MP-${String(next).padStart(3, "0")}`;
+        tx.set(userRef, { id: uid, role: "customer", displayId, isActive: true });
+        return displayId;
       });
+    };
 
-    expect(await allocate()).toBe("MP-004");
-    expect(await allocate()).toBe("MP-005");
+    expect(await allocateForUser("cust1")).toBe("MP-004");
+    expect(await allocateForUser("cust2")).toBe("MP-005");
   });
 
   it("16. concurrent real transactions never return a duplicate Customer ID", async () => {
     await seedCounters({ customer: 0 });
 
-    const customer = testEnv.authenticatedContext("cust1", { role: "customer" });
-    const db = customer.firestore();
-    const ref = doc(db, "settings/userCounters");
-
-    const allocate = async () => {
+    const allocate = async (uid: string) => {
+      const customer = testEnv.authenticatedContext(uid, { role: "customer" });
+      const db = customer.firestore();
+      const ref = doc(db, "settings/userCounters");
+      const userRef = doc(db, "users", uid);
       for (let attempt = 1; attempt <= 5; attempt++) {
         try {
           return await runTransaction(db, async (tx) => {
             const snap = await tx.get(ref);
             const next = (snap.exists() ? (snap.data().customer as number) : 0) + 1;
+            const displayId = `MP-${String(next).padStart(3, "0")}`;
             tx.set(ref, { customer: next }, { merge: true });
-            return `MP-${String(next).padStart(3, "0")}`;
+            tx.set(userRef, { id: uid, role: "customer", displayId, isActive: true });
+            return displayId;
           });
         } catch (e) {
           if (attempt < 5) {
@@ -234,11 +275,21 @@ describe("Security Rules: settings/userCounters (continuous customer counter)", 
       }
     };
 
-    const ids = await Promise.all([allocate(), allocate(), allocate(), allocate(), allocate()]);
+    const ids = await Promise.all([
+      allocate("cust1"),
+      allocate("cust2"),
+      allocate("cust3"),
+      allocate("cust4"),
+      allocate("cust5"),
+    ]);
 
     expect(new Set(ids).size).toBe(5);
     expect([...ids].sort()).toEqual(["MP-001", "MP-002", "MP-003", "MP-004", "MP-005"]);
-    const finalSnap = await getDoc(ref);
+    const adminCheck = testEnv.authenticatedContext("admin1", { role: "admin" });
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/admin1"), { role: "admin", isActive: true });
+    });
+    const finalSnap = await getDoc(doc(adminCheck.firestore(), "settings/userCounters"));
     expect(finalSnap.data()?.customer).toBe(5);
   });
 });

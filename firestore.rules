@@ -36,23 +36,28 @@ service cloud.firestore {
     }
 
     function callerDoc() {
-      let path = /databases/$(database)/documents/users/$(request.auth.uid);
-      return (isSignedIn() && exists(path)) ? get(path).data : null;
+      return (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data : null;
     }
 
     function role() {
-      let doc = callerDoc();
-      return doc != null ? doc.get('role', null) : null;
+      return (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', null) : null;
     }
 
     function isActive() {
-      let doc = callerDoc();
-      return doc != null ? doc.get('isActive', true) == true : false;
+      return (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isActive', true) == true : false;
+    }
+
+    function isDocRoleActive(doc, r) {
+      return doc.get('role', null) == r && doc.get('isActive', true) == true;
     }
 
     function hasRole(r) {
-      let doc = callerDoc();
-      return doc != null && doc.get('role', null) == r && doc.get('isActive', true) == true;
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             isDocRoleActive(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, r);
     }
 
     function isAdmin() { return hasRole('admin'); }
@@ -62,17 +67,22 @@ service cloud.firestore {
     function isAccounts() { return hasRole('accounts'); }
 
     function callerKitchenId() {
-      let doc = callerDoc();
-      return doc != null ? doc.get('kitchenId', null) : null;
+      return (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('kitchenId', null) : null;
     }
-    
-    function isAuthorizedKitchen(kitchenId) {
-      let doc = callerDoc();
-      let kId = doc != null ? doc.get('kitchenId', null) : null;
-      return doc != null &&
-             doc.get('role', null) == 'kitchen' &&
+
+    function isKitchenDocMatch(doc, kitchenId) {
+      return doc.get('role', null) == 'kitchen' &&
              doc.get('isActive', true) == true &&
-             kId != null && kitchenId != null && kitchenId == kId;
+             doc.get('kitchenId', null) != null &&
+             kitchenId != null &&
+             kitchenId == doc.get('kitchenId', null);
+    }
+
+    function isAuthorizedKitchen(kitchenId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             isKitchenDocMatch(get(/databases/$(database)/documents/users/$(request.auth.uid)).data, kitchenId);
     }
 
     function isOwner(userId) {
@@ -133,11 +143,12 @@ service cloud.firestore {
     function isValidAddonSpec(addonId, unitPrice, mealType) {
       let addonPath = /databases/$(database)/documents/addons/$(addonId);
       let addonData = exists(addonPath) ? get(addonPath).data : null;
-      let slots = addonData != null ? addonData.get('applicableMealTypes', addonData.get('validMealSlots', null)) : null;
+      let rawApp = addonData != null ? addonData.get('applicableMealTypes', null) : null;
+      let slots = rawApp is list ? rawApp : (addonData != null ? addonData.get('validMealSlots', null) : null);
       return addonData != null ?
              (addonData.price == unitPrice &&
               addonData.get('isActive', true) == true &&
-              (!(slots is list) || slots.hasAny([mealType]))) :
+              (slots is list && slots.hasAny([mealType]))) :
              ((addonId == 'addon_paneer' && unitPrice == 40 && mealType in ['lunch', 'dinner']) ||
               (addonId == 'addon_curd' && unitPrice == 20 && mealType in ['lunch', 'dinner']) ||
               (addonId == 'addon_sweet' && unitPrice == 35 && mealType in ['lunch', 'dinner']) ||
@@ -214,7 +225,11 @@ service cloud.firestore {
 
       // Phase 2: Client-side user creation allowed for customers
       // Phase 9: Admin can create staff users directly from the client
-      allow create: if (isOwner(userId) && request.resource.data.role == 'customer' && request.resource.data.get('creditBalance', 0) == 0) || isAdmin();
+      allow create: if (isOwner(userId) &&
+                        request.resource.data.role == 'customer' &&
+                        request.resource.data.get('creditBalance', 0) == 0 &&
+                        !('deliveryPartnerId' in request.resource.data) &&
+                        !('mealDeliveryPartners' in request.resource.data)) || isAdmin();
 
       // Owner may update their own profile, but never their own role,
       // id, creditBalance, or assignment fields.
@@ -292,6 +307,10 @@ service cloud.firestore {
         allow read: if isOwner(userId) || isAdmin() || isAccounts();
         allow write: if isAdmin();
       }
+    }
+
+    match /{path=**}/ledger/{entryId} {
+      allow read: if isAdmin() || isAccounts();
     }
 
     // ---------- userPhones/{phone} ----------
@@ -491,7 +510,8 @@ service cloud.firestore {
         return oldPrefs is list &&
                newPrefs is list &&
                oldPrefs.size() == newPrefs.size() && (
-                 newPrefs.size() == 3 ||
+                 (newPrefs.size() == 3 &&
+                  [getMealType(oldPrefs[0]), getMealType(oldPrefs[1]), getMealType(oldPrefs[2])].hasAll(['breakfast', 'lunch', 'dinner'])) ||
                  (newPrefs.size() == 1 && getMealType(oldPrefs[0]) == getMealType(newPrefs[0])) ||
                  (newPrefs.size() == 2 && checkSameSlots2(getMealType(oldPrefs[0]), getMealType(oldPrefs[1]), getMealType(newPrefs[0]), getMealType(newPrefs[1])))
                );
@@ -629,8 +649,9 @@ service cloud.firestore {
                auditAfter.details.unpaidConfirmed == true;
       }
 
-      function checkUnpaidAuditRefs() {
-        let auditPath = /databases/$(database)/documents/auditLogs/$('unpaid_act_' + subscriptionId + '_' + resource.data.startDate);
+      function checkUnpaidAuditRefs(changed) {
+        let suffix = ('unpaidActivationCount' in changed) ? ('_' + string(request.resource.data.unpaidActivationCount)) : '';
+        let auditPath = /databases/$(database)/documents/auditLogs/$('unpaid_act_' + subscriptionId + '_' + resource.data.startDate + suffix);
         return !exists(auditPath) &&
                existsAfter(auditPath) &&
                isValidUnpaidAuditDoc(getAfter(auditPath).data);
@@ -641,8 +662,10 @@ service cloud.firestore {
         return d.get('status', null) == 'active' &&
                d.get('latestPaymentId', null) == null &&
                (resource.data.status in ['draft', 'pending_payment']) &&
-               changed.hasOnly(['status', 'updatedAt']) &&
-               checkUnpaidAuditRefs();
+               changed.hasOnly(['status', 'updatedAt', 'unpaidActivationCount']) &&
+               (!('unpaidActivationCount' in changed) ||
+                (d.unpaidActivationCount is int && d.unpaidActivationCount == resource.data.get('unpaidActivationCount', 0) + 1)) &&
+               checkUnpaidAuditRefs(changed);
       }
 
       function isAdminGeneralManagement(changed) {
@@ -670,9 +693,8 @@ service cloud.firestore {
         let d = request.resource.data;
         let prev = resource.data;
         return changed.hasOnly(['status', 'updatedAt', 'pauseStartDate', 'pauseEndDate', 'quantity', 'mealPreferences', 'autoRenew', 'cancellationDate']) &&
-               d.get('quantity', 1) is int &&
-               d.get('quantity', 1) >= 1 &&
-               d.get('quantity', 1) <= 50 &&
+               (!('quantity' in changed) ||
+                (d.get('quantity', null) is int && d.quantity >= 1 && d.quantity <= 50)) &&
                (isAllowedCustomerTransition() ||
                 (d.get('status', null) == prev.get('status', null) &&
                  (prev.status in ['pending_payment', 'active', 'paused']) &&
@@ -807,45 +829,70 @@ service cloud.firestore {
         return exists(hPath) && get(hPath).data.status == 'active';
       }
 
+      function isValidRoutingAddressSnapshot() {
+        return (unchanged('address') ||
+                (request.resource.data.get('address', null) is string &&
+                 request.resource.data.address.size() > 0)) &&
+               (unchanged('addressCoords') ||
+                request.resource.data.get('addressCoords', null) == null ||
+                (request.resource.data.addressCoords is map &&
+                 request.resource.data.addressCoords.keys().hasOnly(['lat', 'lng']) &&
+                 request.resource.data.addressCoords.get('lat', null) is number &&
+                 request.resource.data.addressCoords.get('lng', null) is number));
+      }
+
+      function checkRoutingAddressAndZone(addrData, zoneData) {
+        return request.resource.data.get('kitchenId', null) == zoneData.get('kitchenId', null) &&
+               (addrData.get('zoneId', null) == request.resource.data.zoneId ||
+                (addrData.get('zoneId', null) == null &&
+                 addrData.get('pincode', null) != null &&
+                 zoneData.get('pincodes', null) is list &&
+                 zoneData.pincodes.hasAny([addrData.pincode]))) &&
+               isValidRoutingAddressSnapshot();
+      }
+
       function checkOrderRoutingRefs(customerId) {
-        let addrId = request.resource.data.get('deliveryAddressId', null);
-        let zId = request.resource.data.get('zoneId', null);
-        let userPath = /databases/$(database)/documents/users/$(customerId);
-        let addrIds = exists(userPath) ? get(userPath).data.get('addressIds', null) : null;
-        let addrData = (addrId is string && addrId.size() > 0 && exists(/databases/$(database)/documents/users/$(customerId)/addresses/$(addrId)))
-          ? get(/databases/$(database)/documents/users/$(customerId)/addresses/$(addrId)).data : null;
-        let zoneData = (zId is string && zId.size() > 0 && exists(/databases/$(database)/documents/deliveryZones/$(zId)))
-          ? get(/databases/$(database)/documents/deliveryZones/$(zId)).data : null;
-        let addrZone = addrData != null ? addrData.get('zoneId', null) : null;
-        let addrPin = addrData != null ? addrData.get('pincode', null) : null;
-        let zonePins = zoneData != null ? zoneData.get('pincodes', null) : null;
-        return addrIds is list && addrIds.hasAny([addrId]) &&
-               addrData != null && zoneData != null &&
-               request.resource.data.get('kitchenId', null) == zoneData.get('kitchenId', null) &&
-               (addrZone == zId || (addrZone == null && addrPin != null && zonePins is list && zonePins.hasAny([addrPin])));
+        return request.resource.data.deliveryAddressId.size() > 0 &&
+               request.resource.data.zoneId.size() > 0 &&
+               get(/databases/$(database)/documents/users/$(customerId)).data.get('addressIds', []).hasAny([request.resource.data.deliveryAddressId]) &&
+               exists(/databases/$(database)/documents/users/$(customerId)/addresses/$(request.resource.data.deliveryAddressId)) &&
+               exists(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)) &&
+               checkRoutingAddressAndZone(
+                 get(/databases/$(database)/documents/users/$(customerId)/addresses/$(request.resource.data.deliveryAddressId)).data,
+                 get(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)).data
+               );
       }
 
       function isValidOrderRoutingUpdate(customerId) {
         return (unchanged('deliveryPartnerId') || request.resource.data.get('deliveryPartnerId', null) == null) &&
+               ((unchanged('driverName') && unchanged('driverPhone')) ||
+                (request.resource.data.get('deliveryPartnerId', null) == null &&
+                 request.resource.data.get('driverName', null) == null &&
+                 request.resource.data.get('driverPhone', null) == null)) &&
                request.resource.data.get('deliveryAddressId', null) is string &&
                request.resource.data.get('zoneId', null) is string &&
                checkOrderRoutingRefs(customerId);
       }
 
+      function checkPlanOption(planData) {
+        return request.resource.data.selectedOptionId in
+          (resource.data.mealType == 'lunch'
+            ? planData.get('lunchOptionIds', [])
+            : planData.get('dinnerOptionIds', []));
+      }
+
+      function checkPlanIdOption(planId) {
+        return planId is string &&
+               exists(/databases/$(database)/documents/mealPlans/$(planId)) &&
+               checkPlanOption(get(/databases/$(database)/documents/mealPlans/$(planId)).data);
+      }
+
       function checkOrderMealOptionRefs() {
-        let subId = resource.data.get('subscriptionId', null);
-        let subPath = /databases/$(database)/documents/subscriptions/$(subId);
-        let resolvedPlanId = resource.data.get('planId', null) != null
-          ? resource.data.get('planId', null)
-          : ((subId is string && exists(subPath)) ? get(subPath).data.get('planId', null) : null);
-        let planPath = /databases/$(database)/documents/mealPlans/$(resolvedPlanId);
-        let planData = (resolvedPlanId is string && exists(planPath)) ? get(planPath).data : null;
-        let optId = request.resource.data.selectedOptionId;
-        let slotIds = planData != null
-          ? (resource.data.mealType == 'lunch' ? planData.get('lunchOptionIds', null) : planData.get('dinnerOptionIds', null))
-          : null;
-        return planData != null &&
-               slotIds is list && slotIds.size() > 0 && slotIds.hasAny([optId]);
+        return resource.data.get('planId', null) != null
+          ? checkPlanIdOption(resource.data.planId)
+          : (resource.data.get('subscriptionId', null) is string &&
+             exists(/databases/$(database)/documents/subscriptions/$(resource.data.subscriptionId)) &&
+             checkPlanIdOption(get(/databases/$(database)/documents/subscriptions/$(resource.data.subscriptionId)).data.get('planId', null)));
       }
 
       function isValidOrderMealOptionUpdate() {
@@ -854,28 +901,49 @@ service cloud.firestore {
                checkOrderMealOptionRefs();
       }
 
-      function isCustomerOrderMutation(changed) {
-        let sameScheduled = resource.data.status == 'scheduled' &&
-                            request.resource.data.status == 'scheduled' &&
-                            resource.data.get('kitchenStatus', 'scheduled') == 'scheduled';
+      function isCustomerOrderMutation() {
         return (resource.data.get('isAddon', false) != true &&
-                resource.data.status == 'scheduled' && request.resource.data.status == 'cancelled' &&
-                changed.hasOnly(['status', 'updatedAt'])) ||
-               (resource.data.get('isAddon', false) != true &&
-                resource.data.status == 'cancelled' && request.resource.data.status == 'scheduled' &&
-                changed.hasOnly(['status', 'updatedAt'])) ||
-               (sameScheduled &&
-                resource.data.mealType in ['lunch', 'dinner'] &&
-                unchanged('mealType') &&
-                unchanged('price') &&
-                unchanged('customerId') &&
-                unchanged('subscriptionId') &&
-                changed.hasOnly(['selectedOptionId', 'mealName', 'itemsLabel', 'updatedAt']) &&
-                isValidOrderMealOptionUpdate()) ||
-               (sameScheduled &&
-                changed.hasOnly(['deliveryAddressId', 'zoneId', 'kitchenId', 'deliveryPartnerId', 'updatedAt']) &&
-                isValidOrderRoutingUpdate(request.auth.uid));
+                onlyChangedFields(['status', 'updatedAt']) &&
+                ((resource.data.status == 'scheduled' && request.resource.data.status == 'cancelled') ||
+                 (resource.data.status == 'cancelled' && request.resource.data.status == 'scheduled'))) ||
+               (resource.data.status == 'scheduled' &&
+                request.resource.data.status == 'scheduled' &&
+                resource.data.get('kitchenStatus', 'scheduled') == 'scheduled' &&
+                ((resource.data.mealType in ['lunch', 'dinner'] &&
+                  onlyChangedFields(['selectedOptionId', 'mealName', 'itemsLabel', 'updatedAt']) &&
+                  isValidOrderMealOptionUpdate()) ||
+                 (onlyChangedFields(['deliveryAddressId', 'zoneId', 'kitchenId', 'deliveryPartnerId', 'address', 'addressCoords', 'driverName', 'driverPhone', 'updatedAt']) &&
+                  isValidOrderRoutingUpdate(request.auth.uid))));
       }
+
+      function isValidDeliveryTimestamp(field, expectedStatus) {
+        return unchanged(field) ||
+               (request.resource.data.status == expectedStatus &&
+                request.resource.data[field] == request.time &&
+                resource.data.get(field, null) == null);
+      }
+
+      // Split per role so each rule stays well below Firestore's 1000-expression cap.
+      allow update: if isAdmin();
+
+      allow update: if isCustomer() &&
+                       resource.data.customerId == request.auth.uid &&
+                       isCustomerOrderMutation() &&
+                       getDayStatus(resource.data.date) == 'open' &&
+                       checkMealsCutoff(resource.data.date, [resource.data.get('mealType', '')]);
+
+      allow update: if isAuthorizedKitchen(resource.data.get('kitchenId', null)) &&
+                       onlyChangedFields(['status', 'kitchenStatus', 'updatedAt', 'packingAt', 'packedAt', 'readyAt', 'preparingAt']) &&
+                       isValidKitchenTransition(resource.data.status, request.resource.data.status) &&
+                       getDayStatus(resource.data.date) == 'open';
+
+      allow update: if isDeliveryPartner() &&
+                       resource.data.get('deliveryPartnerId', null) == request.auth.uid &&
+                       onlyChangedFields(['status', 'updatedAt', 'deliveryResult', 'deliveryNotes', 'outForDeliveryAt', 'deliveredAt']) &&
+                       isValidDeliveryTimestamp('outForDeliveryAt', 'out_for_delivery') &&
+                       isValidDeliveryTimestamp('deliveredAt', 'delivered') &&
+                       isValidDeliveryTransition(resource.data.status, request.resource.data.status) &&
+                       getDayStatus(resource.data.date) != 'closed';
 
       allow create: if isAdmin() && !isActiveholidayForDate(request.resource.data.date) &&
                        (!request.resource.data.get('isAddon', false) ||
@@ -964,39 +1032,7 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]);
 
-      // Each role can move status forward within its own lane:
-      //  - Kitchen: scheduled → packing → packed → ready_for_pickup (explicit transitions)
-      //  - Delivery Partner (their own assigned order): ready_for_pickup → picked_up → out_for_delivery → delivered / failed_delivery
-      //  - Customer (their own order, still 'scheduled'): → cancelled
-      //  - Customer (their own order, cancelled): → scheduled (if cutoff not passed)
-      //  - Admin: anything
-      function isValidOrderUpdateByRole() {
-        let doc = callerDoc();
-        let changed = request.resource.data.diff(resource.data).affectedKeys();
-        return doc != null && doc.get('isActive', true) == true && (
-          doc.get('role', null) == 'admin' ||
-          (doc.get('role', null) == 'customer' &&
-           resource.data.customerId == request.auth.uid &&
-           isCustomerOrderMutation(changed) &&
-           getDayStatus(resource.data.date) == 'open' &&
-           checkMealsCutoff(resource.data.date, [resource.data.get('mealType', '')])) ||
-          (doc.get('role', null) == 'kitchen' &&
-           doc.get('kitchenId', null) != null &&
-           resource.data.get('kitchenId', null) == doc.kitchenId &&
-           changed.hasOnly(['status', 'kitchenStatus', 'updatedAt', 'packingAt', 'packedAt', 'readyAt', 'preparingAt']) &&
-           isValidKitchenTransition(resource.data.status, request.resource.data.status) &&
-           getDayStatus(resource.data.date) == 'open') ||
-          (doc.get('role', null) == 'delivery_partner' &&
-           resource.data.get('deliveryPartnerId', null) == request.auth.uid &&
-           changed.hasOnly(['status', 'updatedAt', 'deliveryResult', 'deliveryNotes', 'outForDeliveryAt', 'deliveredAt']) &&
-           (unchanged('outForDeliveryAt') || (request.resource.data.status == 'out_for_delivery' && request.resource.data.outForDeliveryAt == request.time && resource.data.get('outForDeliveryAt', null) == null)) &&
-           (unchanged('deliveredAt') || (request.resource.data.status == 'delivered' && request.resource.data.deliveredAt == request.time && resource.data.get('deliveredAt', null) == null)) &&
-           isValidDeliveryTransition(resource.data.status, request.resource.data.status) &&
-           getDayStatus(resource.data.date) != 'closed')
-        );
-      }
-
-      allow update: if isSignedIn() && isValidOrderUpdateByRole();
+      // (rules placed above)
 
       allow delete: if false;
 
@@ -1181,22 +1217,44 @@ service cloud.firestore {
                           'billingPeriodStart', 'billingPeriodEnd', 'dueDate', 'paidAt',
                           'paymentId', 'notes', 'createdAt', 'updatedAt'
                         ]));
+      function isValidCustomerAddonInvoiceUpdate() {
+        let d = request.resource.data;
+        let prev = resource.data;
+        let added = d.lineItems[prev.lineItems.size()];
+        let orderPath = /databases/$(database)/documents/orders/$(added.orderId);
+        let ord = existsAfter(orderPath) ? getAfter(orderPath).data : null;
+        return invoiceActorRole() == 'customer' &&
+               prev.customerId == request.auth.uid &&
+               onlyChangedFields(['lineItems', 'subtotal', 'totalAmount', 'updatedAt']) &&
+               d.customerId == request.auth.uid &&
+               prev.subscriptionId == d.subscriptionId &&
+               prev.status in ['draft', 'issued', 'overdue'] &&
+               d.status == prev.status &&
+               prev.lineItems is list &&
+               d.lineItems is list &&
+               d.lineItems.size() == prev.lineItems.size() + 1 &&
+               d.lineItems.hasAll(prev.lineItems) &&
+               added is map &&
+               added.get('orderId', '') is string &&
+               added.orderId.size() > 0 &&
+               added.get('amount', -1) is number &&
+               added.amount > 0 &&
+               d.subtotal is number &&
+               d.subtotal == prev.subtotal + added.amount &&
+               d.totalAmount is number &&
+               d.totalAmount <= 1000000 &&
+               d.totalAmount == prev.totalAmount + added.amount &&
+               !exists(orderPath) &&
+               ord != null &&
+               ord.get('customerId', null) == request.auth.uid &&
+               ord.get('subscriptionId', null) == prev.subscriptionId &&
+               ord.get('isAddon', false) == true &&
+               ord.get('invoiceId', null) == invoiceId &&
+               ord.get('price', null) == added.amount;
+      }
+
       allow update: if (invoiceActorRole() in ['admin', 'accounts'] && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0) ||
-                       (invoiceActorRole() == 'customer' &&
-                        resource.data.customerId == request.auth.uid &&
-                        onlyChangedFields(['lineItems', 'subtotal', 'totalAmount', 'updatedAt']) &&
-                        request.resource.data.customerId == request.auth.uid &&
-                        resource.data.subscriptionId == request.resource.data.subscriptionId &&
-                        resource.data.status in ['draft', 'issued', 'overdue'] &&
-                        request.resource.data.status == resource.data.status &&
-                        request.resource.data.lineItems is list &&
-                        request.resource.data.lineItems.size() > resource.data.lineItems.size() &&
-                        request.resource.data.subtotal is number &&
-                        request.resource.data.subtotal >= resource.data.subtotal &&
-                        request.resource.data.totalAmount is number &&
-                        request.resource.data.totalAmount <= 1000000 &&
-                        request.resource.data.totalAmount >= resource.data.totalAmount &&
-                        request.resource.data.totalAmount == resource.data.totalAmount + (request.resource.data.subtotal - resource.data.subtotal));
+                       isValidCustomerAddonInvoiceUpdate();
       allow delete: if isAdmin();
     }
 
@@ -1299,10 +1357,21 @@ service cloud.firestore {
       return !exists(uPath) || get(uPath).data.get('displayId', null) == null;
     }
 
+    function callerAssignedMatchingDisplayIdAfter() {
+      let nextCount = request.resource.data.customer;
+      let expectedId = nextCount < 10
+        ? 'MP-00' + string(nextCount)
+        : (nextCount < 100 ? 'MP-0' + string(nextCount) : 'MP-' + string(nextCount));
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return existsAfter(uPath) &&
+             getAfter(uPath).data.get('role', null) == 'customer' &&
+             getAfter(uPath).data.get('displayId', null) == expectedId;
+    }
+
     match /settings/userCounters {
       allow read: if isSignedIn();
-      allow create: if isAdmin() || (isSignedIn() && callerLacksDisplayId() && isValidCustomerCounterCreate());
-      allow update: if isAdmin() || (isSignedIn() && callerLacksDisplayId() && isValidCustomerCounterUpdate());
+      allow create: if isAdmin() || (isSignedIn() && callerLacksDisplayId() && isValidCustomerCounterCreate() && callerAssignedMatchingDisplayIdAfter());
+      allow update: if isAdmin() || (isSignedIn() && callerLacksDisplayId() && isValidCustomerCounterUpdate() && callerAssignedMatchingDisplayIdAfter());
       allow delete: if false;
     }
 
@@ -1322,73 +1391,101 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow read: if isAdmin();
 
-      // Dedicated rule for unpaid activation audit integrity
-      allow create: if isAdmin() &&
-                       request.resource.data.action == 'admin_subscription_unpaid_activation' &&
-                       request.resource.data.performedBy == request.auth.uid &&
-                       request.resource.data.performedByRole == 'admin' &&
-                       request.resource.data.entityType == 'subscription' &&
-                       request.resource.data.entityId is string &&
-                       request.resource.data.entityId.size() > 0 &&
-                       request.resource.data.timestamp is timestamp &&
-                       request.resource.data.details is map &&
-                       request.resource.data.details.get('unpaidConfirmed', false) == true &&
-                       request.resource.data.details.get('customerId', '') is string &&
-                       request.resource.data.details.customerId.size() > 0 &&
-                       (!('performedByName' in request.resource.data) || (request.resource.data.performedByName is string && request.resource.data.performedByName.size() > 0)) &&
-                       (!('previousValue' in request.resource.data) || request.resource.data.previousValue is map) &&
-                       (!('newValue' in request.resource.data) || request.resource.data.newValue is map) &&
-                       (!('reason' in request.resource.data) || request.resource.data.reason is string) &&
-                       (request.resource.data.get('ipAddress', null) == null || request.resource.data.ipAddress is string) &&
-                       (!('activationMode' in request.resource.data.details) || request.resource.data.details.activationMode is string) &&
-                       (!('previousStatus' in request.resource.data.details) || request.resource.data.details.previousStatus in ['draft', 'pending_payment']) &&
-                       logId == ('unpaid_act_' + request.resource.data.entityId + '_' + get(/databases/$(database)/documents/subscriptions/$(request.resource.data.entityId)).data.startDate) &&
-                       get(/databases/$(database)/documents/subscriptions/$(request.resource.data.entityId)).data.customerId == request.resource.data.details.customerId &&
-                       get(/databases/$(database)/documents/subscriptions/$(request.resource.data.entityId)).data.status in ['draft', 'pending_payment'] &&
-                       get(/databases/$(database)/documents/subscriptions/$(request.resource.data.entityId)).data.get('latestPaymentId', null) == null &&
-                       getAfter(/databases/$(database)/documents/subscriptions/$(request.resource.data.entityId)).data.status == 'active' &&
-                       getAfter(/databases/$(database)/documents/subscriptions/$(request.resource.data.entityId)).data.get('latestPaymentId', null) == null &&
-                       request.resource.data.details.keys().hasAll(['customerId', 'unpaidConfirmed']) &&
-                       request.resource.data.details.keys().hasOnly(['customerId', 'unpaidConfirmed', 'activationMode', 'previousStatus']) &&
-                       request.resource.data.keys().hasAll(['action', 'entityType', 'entityId', 'performedBy', 'performedByRole', 'timestamp', 'details']) &&
-                       request.resource.data.keys().hasOnly(['performedBy', 'performedByRole', 'performedByName', 'action', 'entityType', 'entityId', 'timestamp', 'details', 'previousValue', 'newValue', 'reason', 'ipAddress']);
+      function isValidUnpaidAuditCreate(logId) {
+        let subPath = /databases/$(database)/documents/subscriptions/$(request.resource.data.entityId);
+        let subBefore = exists(subPath) ? get(subPath).data : null;
+        let subAfter = existsAfter(subPath) ? getAfter(subPath).data : null;
+        let usedCounter = subBefore != null && subAfter != null &&
+                          subAfter.get('unpaidActivationCount', 0) != subBefore.get('unpaidActivationCount', 0);
+        let expectedSuffix = usedCounter ? ('_' + string(subAfter.unpaidActivationCount)) : '';
+        return isAdmin() &&
+               request.resource.data.action == 'admin_subscription_unpaid_activation' &&
+               request.resource.data.performedBy == request.auth.uid &&
+               request.resource.data.performedByRole == 'admin' &&
+               request.resource.data.entityType == 'subscription' &&
+               request.resource.data.entityId is string &&
+               request.resource.data.entityId.size() > 0 &&
+               request.resource.data.timestamp is timestamp &&
+               request.resource.data.details is map &&
+               request.resource.data.details.get('unpaidConfirmed', false) == true &&
+               request.resource.data.details.get('customerId', '') is string &&
+               request.resource.data.details.customerId.size() > 0 &&
+               (!('performedByName' in request.resource.data) || (request.resource.data.performedByName is string && request.resource.data.performedByName.size() > 0)) &&
+               (!('previousValue' in request.resource.data) || request.resource.data.previousValue is map) &&
+               (!('newValue' in request.resource.data) || request.resource.data.newValue is map) &&
+               (!('reason' in request.resource.data) || request.resource.data.reason is string) &&
+               (request.resource.data.get('ipAddress', null) == null || request.resource.data.ipAddress is string) &&
+               (!('activationMode' in request.resource.data.details) || request.resource.data.details.activationMode is string) &&
+               (!('previousStatus' in request.resource.data.details) || request.resource.data.details.previousStatus in ['draft', 'pending_payment']) &&
+               subBefore != null &&
+               subAfter != null &&
+               logId == ('unpaid_act_' + request.resource.data.entityId + '_' + subBefore.startDate + expectedSuffix) &&
+               subBefore.customerId == request.resource.data.details.customerId &&
+               subBefore.status in ['draft', 'pending_payment'] &&
+               subBefore.get('latestPaymentId', null) == null &&
+               subAfter.status == 'active' &&
+               subAfter.get('latestPaymentId', null) == null &&
+               request.resource.data.details.keys().hasAll(['customerId', 'unpaidConfirmed']) &&
+               request.resource.data.details.keys().hasOnly(['customerId', 'unpaidConfirmed', 'activationMode', 'previousStatus']) &&
+               request.resource.data.keys().hasAll(['action', 'entityType', 'entityId', 'performedBy', 'performedByRole', 'timestamp', 'details']) &&
+               request.resource.data.keys().hasOnly(['performedBy', 'performedByRole', 'performedByName', 'action', 'entityType', 'entityId', 'timestamp', 'details', 'previousValue', 'newValue', 'reason', 'ipAddress']);
+      }
 
-      // Regular audit logs: any other action (excluding admin_subscription_unpaid_activation)
-      allow create: if isSignedIn() &&
-                       request.resource.data.action != 'admin_subscription_unpaid_activation' &&
-                       ('performedBy' in request.resource.data) &&
-                       request.resource.data.performedBy == request.auth.uid &&
-                       (
-                         (isAdmin() && request.resource.data.performedByRole in ['admin', 'system']) ||
-                         (isCustomer() && request.resource.data.performedByRole == 'customer' &&
-                          request.resource.data.action in [
-                            'subscription_paused', 'subscription_resumed', 'subscription_cancelled',
-                            'order_cancelled', 'profile_updated', 'feedback_submitted',
-                            'skip_removed', 'addon_ordered', 'meal_cancelled',
-                            'meal_option_changed', 'payment_submitted'
-                          ]) ||
-                         ((isKitchen() || isDeliveryPartner() || isAccounts()) &&
-                          request.resource.data.performedByRole == role() &&
-                          request.resource.data.action in [
-                            'menu_created', 'menu_edited', 'menu_revised', 'menu_deleted',
-                            'menu_published', 'menu_archived', 'advanced_order_status',
-                            'production_packed', 'attendance_checked_in',
-                            'attendance_checked_out', 'attendance_updated',
-                            'leave_requested', 'leave_approved', 'leave_rejected',
-                            'leave_cancelled', 'delivery_pickup_started', 'delivery_out',
-                            'delivery_completed', 'delivery_failed', 'delivery_returned',
-                            'delivery_status_updated', 'delivery_route_completed',
-                            'order_delivered', 'order_assigned', 'order_reassigned',
-                            'order_unassigned', 'salary_advance_created',
-                            'salary_advance_updated', 'salary_advance_voided',
-                            'salary_advance_period_assigned', 'salary_profile_updated',
-                            'salary_profile_created', 'payroll_generated',
-                            'payroll_updated', 'invoice_voided',
-                            'offline_payment_recorded', 'manual_invoice_created',
-                            'credit_adjusted'
-                          ])
-                       ) &&
-                       request.resource.data.keys().hasOnly(['performedBy', 'performedByRole', 'performedByName', 'action', 'entityType', 'entityId', 'timestamp', 'details', 'previousValue', 'newValue', 'reason', 'ipAddress']);
+      function isValidStaffAuditAction(actorRole, act) {
+        return (actorRole == 'kitchen' &&
+                act in [
+                  'menu_created', 'menu_edited', 'menu_revised', 'menu_deleted',
+                  'menu_published', 'menu_archived', 'advanced_order_status',
+                  'production_packed', 'attendance_checked_in',
+                  'attendance_checked_out', 'leave_requested'
+                ]) ||
+               (actorRole == 'delivery_partner' &&
+                act in [
+                  'delivery_pickup_started', 'delivery_out', 'delivery_completed',
+                  'delivery_failed', 'delivery_returned', 'delivery_status_updated',
+                  'delivery_route_completed', 'order_delivered',
+                  'attendance_checked_in', 'attendance_checked_out', 'leave_requested'
+                ]) ||
+               (actorRole == 'accounts' &&
+                act in [
+                  'attendance_updated', 'leave_approved', 'leave_rejected',
+                  'leave_cancelled', 'salary_advance_created',
+                  'salary_advance_updated', 'salary_advance_voided',
+                  'salary_advance_period_assigned', 'salary_profile_updated',
+                  'salary_profile_created', 'payroll_generated',
+                  'payroll_updated', 'payroll_status_changed', 'payroll_rejected',
+                  'payroll_returned_to_draft', 'payroll_returned_to_review',
+                  'salary_paid', 'invoice_voided', 'offline_payment_recorded',
+                  'manual_invoice_created', 'credit_adjusted'
+                ]);
+      }
+
+      function isValidRegularAuditCreate() {
+        let callerRole = role();
+        let active = isActive();
+        return isSignedIn() &&
+               active &&
+               request.resource.data.action != 'admin_subscription_unpaid_activation' &&
+               ('performedBy' in request.resource.data) &&
+               request.resource.data.performedBy == request.auth.uid &&
+               (
+                 (callerRole == 'admin' && request.resource.data.performedByRole in ['admin', 'system']) ||
+                 (callerRole == 'customer' &&
+                  request.resource.data.performedByRole == 'customer' &&
+                  request.resource.data.action in [
+                    'subscription_paused', 'subscription_resumed', 'subscription_cancelled',
+                    'order_cancelled', 'profile_updated', 'feedback_submitted',
+                    'skip_removed', 'addon_ordered', 'meal_cancelled',
+                    'meal_option_changed', 'payment_submitted'
+                  ]) ||
+                 (request.resource.data.performedByRole == callerRole &&
+                  isValidStaffAuditAction(callerRole, request.resource.data.action))
+               ) &&
+               request.resource.data.keys().hasOnly(['performedBy', 'performedByRole', 'performedByName', 'action', 'entityType', 'entityId', 'timestamp', 'details', 'previousValue', 'newValue', 'reason', 'ipAddress']);
+      }
+
+      // Dedicated rule for unpaid activation audit integrity
+      allow create: if isValidUnpaidAuditCreate(logId) || isValidRegularAuditCreate();
 
       allow update, delete: if false; // Audit logs must be immutable
     }
