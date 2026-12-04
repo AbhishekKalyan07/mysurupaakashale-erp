@@ -97,6 +97,8 @@ import {
   cancelGoogleSignup,
   handleGoogleRedirectResult,
   isAuthTransactionPending,
+  getPendingAuthTransactionIds,
+  subscribeAuthTransaction,
 } from "../authService";
 
 describe("authService - signUpCustomer Failure Injections", () => {
@@ -473,5 +475,135 @@ describe("authService - additional helper functions", () => {
     await handleGoogleRedirectResult();
     expect(pendingDuringRedirect).toBe(true);
     expect(isAuthTransactionPending()).toBe(false);
+  });
+
+  it("signInWithGoogle uses signInWithRedirect on iOS standalone (navigator.standalone = true) (R4.8)", async () => {
+    const originalNav = window.navigator;
+    Object.defineProperty(window, "navigator", {
+      configurable: true,
+      value: {
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        standalone: true,
+        maxTouchPoints: 0,
+      },
+    });
+
+    try {
+      mockSignInWithRedirect.mockResolvedValueOnce(undefined);
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).not.toHaveBeenCalled();
+      expect(mockSignInWithRedirect).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: originalNav,
+      });
+    }
+  });
+
+  it("signInWithGoogle uses signInWithRedirect on iOS and iPadOS non-standalone browsers while keeping popup on desktop (R4.8)", async () => {
+    const originalNav = window.navigator;
+    try {
+      // iPhone Safari non-standalone
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          userAgent:
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+          standalone: false,
+          maxTouchPoints: 5,
+        },
+      });
+      mockSignInWithRedirect.mockResolvedValueOnce(undefined);
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).not.toHaveBeenCalled();
+      expect(mockSignInWithRedirect).toHaveBeenCalledTimes(1);
+
+      vi.clearAllMocks();
+
+      // iPadOS 17 Desktop-mode Safari (Macintosh + maxTouchPoints > 1)
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          userAgent:
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+          standalone: false,
+          maxTouchPoints: 5,
+        },
+      });
+      mockSignInWithRedirect.mockResolvedValueOnce(undefined);
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).not.toHaveBeenCalled();
+      expect(mockSignInWithRedirect).toHaveBeenCalledTimes(1);
+
+      vi.clearAllMocks();
+
+      // Standard Android Chrome keeps popup
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          userAgent:
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+          maxTouchPoints: 5,
+        },
+      });
+      mockSignInWithPopup.mockResolvedValueOnce({
+        user: { uid: "android-g1", email: "a@test.com", displayName: "A" },
+      });
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).toHaveBeenCalledTimes(1);
+      expect(mockSignInWithRedirect).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: originalNav,
+      });
+    }
+  });
+
+  it("isolates concurrent email and Google auth transaction tokens (R4.10)", async () => {
+    let resolveGooglePopup!: (value: any) => void;
+    mockSignInWithPopup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveGooglePopup = resolve;
+        }),
+    );
+
+    const listenerCalls: Array<number | undefined> = [];
+    const unsubscribe = subscribeAuthTransaction((settledId) => {
+      listenerCalls.push(settledId);
+    });
+
+    try {
+      const googlePromise = signInWithGoogle();
+      // Wait a microtask for waitForFirestoreReady inside runAuthTransaction
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(isAuthTransactionPending("google")).toBe(true);
+      expect(isAuthTransactionPending("email")).toBe(false);
+
+      mockCreateUserWithEmailAndPassword.mockResolvedValueOnce({
+        user: { uid: "email-u1", emailVerified: false },
+      });
+      mockUpdateProfile.mockResolvedValueOnce(undefined);
+
+      await signUpCustomer("e@test.com", "secret123", "Email User", "9876543210");
+
+      // Email transaction settled and notified listeners even while Google popup stays open
+      expect(isAuthTransactionPending("email")).toBe(false);
+      expect(getPendingAuthTransactionIds("email")).toEqual([]);
+      expect(isAuthTransactionPending("google")).toBe(true);
+      expect(getPendingAuthTransactionIds("google")).toHaveLength(1);
+      expect(listenerCalls.length).toBeGreaterThanOrEqual(1);
+
+      resolveGooglePopup({
+        user: { uid: "g-u1", email: "g@test.com", displayName: "G User" },
+      });
+      await googlePromise;
+      expect(isAuthTransactionPending()).toBe(false);
+    } finally {
+      unsubscribe();
+    }
   });
 });

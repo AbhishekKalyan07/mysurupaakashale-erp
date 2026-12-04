@@ -1,18 +1,20 @@
 import './env';
 import { enforceEmulatorGuard } from '@/shared/lib/environmentGuard.node';
 import { ensureAdminFirestoreForAutomation } from './auth';
-import { Timestamp } from 'firebase-admin/firestore';
+import { getApps } from 'firebase-admin/app';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import * as fs from 'fs';
 
-function assertSafeRestoreTarget(): void {
-  const args = process.argv.slice(2);
+export function assertSafeRestoreTarget(
+  args: string[] = process.argv.slice(2),
+): { confirmProd: boolean; targetProject: string } {
   const confirmProd = args.includes('--confirm-production');
   const projectArg = args.find((a) => a.startsWith('--project='));
   const targetProject = projectArg ? projectArg.split('=')[1]?.trim() : '';
 
   if (!confirmProd) {
     enforceEmulatorGuard();
-    return;
+    return { confirmProd: false, targetProject };
   }
 
   if (!targetProject) {
@@ -35,6 +37,55 @@ function assertSafeRestoreTarget(): void {
   if (envProject && envProject !== targetProject) {
     console.error(`❌ BLOCKED: --project=${targetProject} does not match env project "${envProject}".`);
     process.exit(1);
+  }
+
+  return { confirmProd: true, targetProject };
+}
+
+export function resolveAdminFirestoreProjectId(adminDb: unknown): string | undefined {
+  const dbObj = adminDb as {
+    projectId?: unknown;
+    _projectId?: unknown;
+    _settings?: { projectId?: unknown };
+    app?: { options?: { projectId?: unknown } };
+  } | null;
+
+  const candidates = [
+    dbObj?.projectId,
+    dbObj?._projectId,
+    dbObj?._settings?.projectId,
+    dbObj?.app?.options?.projectId,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+
+  for (const app of getApps()) {
+    const optPid = app.options?.projectId;
+    if (typeof optPid === 'string' && optPid.trim()) {
+      return optPid.trim();
+    }
+    const credPid = (app.options?.credential as { projectId?: unknown } | undefined)?.projectId;
+    if (typeof credPid === 'string' && credPid.trim()) {
+      return credPid.trim();
+    }
+  }
+
+  return undefined;
+}
+
+export function assertResolvedAdminProject(
+  adminDb: unknown,
+  targetProject: string,
+): void {
+  const resolvedProject = resolveAdminFirestoreProjectId(adminDb);
+  if (!resolvedProject || resolvedProject !== targetProject) {
+    throw new Error(
+      `❌ BLOCKED: Resolved Admin Firestore project "${resolvedProject ?? '(unknown)'}" does not match --project=${targetProject}.`,
+    );
   }
 }
 
@@ -100,6 +151,42 @@ export function hydrateFirestoreTimestamps(value: unknown): unknown {
   return hydrated;
 }
 
+export async function restoreBackupData(
+  adminDb: Pick<Firestore, 'batch' | 'collection'>,
+  data: Record<string, any[]>,
+): Promise<void> {
+  for (const [collectionName, documents] of Object.entries(data)) {
+    const docs = documents as any[];
+    console.log(`Restoring ${docs.length} documents to collection: ${collectionName}`);
+    const subParts = collectionName.includes('/*/') ? collectionName.split('/*/') : null;
+
+    const BATCH_SIZE = 400;
+    for (let i = 0; i < docs.length; i += BATCH_SIZE) {
+      const batchDocs = docs.slice(i, i + BATCH_SIZE);
+      const batch = adminDb.batch();
+
+      batchDocs.forEach((docData) => {
+        const id = docData.id;
+        if (!id) return;
+        if (subParts && subParts.length === 2) {
+          const parentId = docData.parentId;
+          if (!parentId) return;
+          const ref = adminDb.collection(subParts[0]).doc(parentId).collection(subParts[1]).doc(id);
+          const { id: _, parentId: __, ...rest } = docData;
+          batch.set(ref, hydrateFirestoreTimestamps(rest) as Record<string, unknown>);
+        } else {
+          const ref = adminDb.collection(collectionName).doc(id);
+          const { id: _, ...rest } = docData; // remove export id wrapper
+          batch.set(ref, hydrateFirestoreTimestamps(rest) as Record<string, unknown>);
+        }
+      });
+
+      await batch.commit();
+      console.log(`  Committed batch ${i / BATCH_SIZE + 1}`);
+    }
+  }
+}
+
 /**
  * Script to restore a Firebase Firestore backup JSON.
  * Defaults to emulator-only via enforceEmulatorGuard().
@@ -107,52 +194,26 @@ export function hydrateFirestoreTimestamps(value: unknown): unknown {
  *
  * Usage: npx vite-node --script scripts/automation/restore.ts path/to/backup.json [--confirm-production --project=<id>]
  */
-async function runRestore() {
-  const filePath = process.argv.slice(2).find((a) => !a.startsWith('--'));
+export async function runRestore(argv: string[] = process.argv.slice(2)) {
+  const filePath = argv.find((a) => !a.startsWith('--'));
   if (!filePath) {
     console.error('Usage: npx vite-node --script scripts/automation/restore.ts <path-to-backup.json> [--confirm-production --project=<id>]');
     process.exit(1);
   }
 
-  assertSafeRestoreTarget();
+  const { confirmProd, targetProject } = assertSafeRestoreTarget(argv);
 
   try {
     console.log('--- Starting Database Restore (Admin SDK) ---');
     const adminDb = ensureAdminFirestoreForAutomation();
+    if (confirmProd) {
+      assertResolvedAdminProject(adminDb, targetProject);
+    }
 
     const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
     console.log(`Loaded backup with ${Object.keys(data).length} collections.`);
 
-    for (const [collectionName, documents] of Object.entries(data)) {
-      const docs = documents as any[];
-      console.log(`Restoring ${docs.length} documents to collection: ${collectionName}`);
-      const subParts = collectionName.includes('/*/') ? collectionName.split('/*/') : null;
-
-      const BATCH_SIZE = 400;
-      for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-        const batchDocs = docs.slice(i, i + BATCH_SIZE);
-        const batch = adminDb.batch();
-
-        batchDocs.forEach(docData => {
-          const id = docData.id;
-          if (!id) return;
-          if (subParts && subParts.length === 2) {
-            const parentId = docData.parentId;
-            if (!parentId) return;
-            const ref = adminDb.collection(subParts[0]).doc(parentId).collection(subParts[1]).doc(id);
-            const { id: _, parentId: __, ...rest } = docData;
-            batch.set(ref, hydrateFirestoreTimestamps(rest) as Record<string, unknown>);
-          } else {
-            const ref = adminDb.collection(collectionName).doc(id);
-            const { id: _, ...rest } = docData; // remove export id wrapper
-            batch.set(ref, hydrateFirestoreTimestamps(rest) as Record<string, unknown>);
-          }
-        });
-
-        await batch.commit();
-        console.log(`  Committed batch ${i / BATCH_SIZE + 1}`);
-      }
-    }
+    await restoreBackupData(adminDb, data);
 
     console.log('--- Database Restore Completed Successfully ---');
     process.exit(0);

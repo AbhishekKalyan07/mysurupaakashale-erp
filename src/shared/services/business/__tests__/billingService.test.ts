@@ -719,17 +719,24 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
       },
     ] as any);
 
-    const { getDoc, runTransaction } = await import("firebase/firestore");
-    vi.mocked(getDoc).mockImplementation(async (ref: any) => {
-      if (ref?.id === "inv_addon_sub-addon-guard_2026-08-31") {
-        return { exists: () => true, data: () => ({ status: "issued" }) } as any;
-      }
-      if (ref?.id === "inv_addon_voided_1") {
-        return { exists: () => true, data: () => ({ status: "void" }) } as any;
-      }
-      return { exists: () => false } as any;
+    const { runTransaction } = await import("firebase/firestore");
+    vi.mocked(runTransaction).mockImplementationOnce(async (_db, cb) => {
+      const txn = {
+        get: vi.fn(async (ref: any) => {
+          if (ref?.id === "inv_addon_sub-addon-guard_2026-08-31") {
+            return { exists: () => true, data: () => ({ status: "issued" }) } as any;
+          }
+          if (ref?.id === "inv_addon_voided_1") {
+            return { exists: () => true, data: () => ({ status: "void" }) } as any;
+          }
+          return { exists: () => false } as any;
+        }),
+        set: vi.fn(),
+        update: vi.fn(),
+      };
+      await cb(txn as any);
+      return txn as any;
     });
-    vi.mocked(runTransaction).mockClear();
 
     await billingService.processSubscriptionEnd(sub, "2026-09-01");
 
@@ -845,12 +852,419 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
       { id: "ord-addon-1", subscriptionId: "sub-sep-err", date: "2026-09-03", mealType: "lunch", status: "delivered", isAddon: true, invoiceId: "inv_addon_1", price: 50 },
     ] as any);
 
-    const { getDoc } = await import("firebase/firestore");
-    vi.mocked(getDoc).mockRejectedValueOnce(new Error("Transient network error"));
+    const { runTransaction } = await import("firebase/firestore");
+    vi.mocked(runTransaction).mockImplementationOnce(async (_db, cb) => {
+      const txn = {
+        get: vi.fn(async (ref: any) => {
+          if (ref?.id === "inv_addon_1") {
+            throw new Error("Transient network error");
+          }
+          return { exists: () => false } as any;
+        }),
+        set: vi.fn(),
+        update: vi.fn(),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
 
     await expect(
       billingService.processSubscriptionEnd(sub, "2026-09-11"),
     ).rejects.toThrow("Transient network error");
+  });
+
+  it("R5.1: reads separate add-on invoices inside runTransaction so concurrent voiding on retry updates invoice total", async () => {
+    const sub = {
+      id: "sub-sep-retry",
+      customerId: "cust-sr",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-09-01",
+      endDate: "2026-09-10",
+      billingCycle: "monthly",
+      autoRenew: false,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 80 },
+    } as any;
+
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      {
+        id: "ord-addon-retry",
+        subscriptionId: "sub-sep-retry",
+        date: "2026-09-03",
+        mealType: "lunch",
+        status: "delivered",
+        isAddon: true,
+        invoiceId: "inv_addon_concurrent",
+        price: 50,
+      },
+    ] as any);
+
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+
+    let attempt = 0;
+    let finalPayload: any = null;
+    vi.mocked(runTransaction).mockImplementationOnce(async (_db, cb) => {
+      attempt++;
+      // Attempt 1 sees issued; Attempt 2 (after concurrent void retry) sees void
+      const txn1 = {
+        get: vi.fn(async (ref: any) => {
+          if (ref?.id === "inv_addon_concurrent") {
+            return { exists: () => true, data: () => ({ status: "issued" }) } as any;
+          }
+          return { exists: () => false } as any;
+        }),
+        set: vi.fn((_ref: any, data: any) => {
+          finalPayload = data;
+        }),
+        update: vi.fn(),
+      };
+      await cb(txn1 as any);
+
+      attempt++;
+      const txn2 = {
+        get: vi.fn(async (ref: any) => {
+          if (ref?.id === "inv_addon_concurrent") {
+            return { exists: () => true, data: () => ({ status: "void" }) } as any;
+          }
+          return { exists: () => false } as any;
+        }),
+        set: vi.fn((_ref: any, data: any) => {
+          finalPayload = data;
+        }),
+        update: vi.fn(),
+      };
+      await cb(txn2 as any);
+      return txn2 as any;
+    });
+
+    await billingService.processSubscriptionEnd(sub, "2026-09-11");
+
+    expect(attempt).toBe(2);
+    expect(finalPayload.totalAmount).toBe(50);
+  });
+
+  it("R5.2: does not attribute an unlinked payment without paymentDate to both a spanning cycle and the next cycle", async () => {
+    const { paymentRepository } = await import("@/shared/services/firestore/paymentRepository");
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+
+    const spanningSub = {
+      id: "sub-span",
+      customerId: "cust-span",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-08-15",
+      endDate: "2026-09-15",
+      billingCycle: "monthly",
+      autoRenew: true,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 100 },
+    } as any;
+
+    const payment = {
+      id: "pay-sep-no-date",
+      subscriptionId: "sub-span",
+      customerId: "cust-span",
+      status: "verified",
+      purpose: "usage",
+      amount: 100,
+      billingMonth: "2026-09",
+    } as any;
+
+    vi.mocked(paymentRepository.getByCustomerId).mockResolvedValue([payment]);
+
+    // Cycle 1: 2026-08-15..2026-09-15 (cycleBillingMonth = 2026-08)
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      {
+        id: "ord-c1",
+        subscriptionId: "sub-span",
+        date: "2026-09-01",
+        mealType: "lunch",
+        status: "delivered",
+      },
+    ] as any);
+    vi.mocked(runTransaction).mockClear();
+    await billingService.processSubscriptionEnd(spanningSub, "2026-09-16");
+    const txn1 = await vi.mocked(runTransaction).mock.results[0].value;
+    const inv1 = txn1.set.mock.calls[0][1] as any;
+    expect(inv1.collectedAmount).toBe(0);
+    expect(inv1.status).toBe("issued");
+
+    // Cycle 2: 2026-09-16..2026-09-30 (cycleBillingMonth = 2026-09)
+    const nextSub = {
+      ...spanningSub,
+      startDate: "2026-09-16",
+      endDate: "2026-09-30",
+      lastBilledDate: "2026-09-15",
+    };
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      {
+        id: "ord-c2",
+        subscriptionId: "sub-span",
+        date: "2026-09-20",
+        mealType: "lunch",
+        status: "delivered",
+      },
+    ] as any);
+    vi.mocked(runTransaction).mockClear();
+    await billingService.processSubscriptionEnd(nextSub, "2026-10-01");
+    const txn2 = await vi.mocked(runTransaction).mock.results[0].value;
+    const inv2 = txn2.set.mock.calls[0][1] as any;
+    expect(inv2.collectedAmount).toBe(100);
+    expect(inv2.status).toBe("paid");
+  });
+
+  it("R5.2: does not double-credit unlinked payment with both paymentDate and billingMonth across spanning cycle and same-month follow-up cycle", async () => {
+    const { paymentRepository } = await import(
+      "@/shared/services/firestore/paymentRepository"
+    );
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+
+    const store = new Map<string, any>();
+    store.set("payments/pay-both-meta", {
+      id: "pay-both-meta",
+      subscriptionId: "sub-span-meta",
+      customerId: "cust-span-meta",
+      status: "verified",
+      purpose: "usage",
+      amount: 100,
+      paymentDate: "2026-09-02",
+      billingMonth: "2026-09",
+      invoiceId: null,
+    });
+
+    vi.mocked(getDoc).mockImplementation(async (ref: any) => {
+      const key = `${ref?.collectionName}/${ref?.id}`;
+      const data = store.get(key);
+      return {
+        exists: () => Boolean(data),
+        data: () => (data ? { ...data } : undefined),
+      } as any;
+    });
+
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb) => {
+      const txn = {
+        get: vi.fn(async (ref: any) => {
+          const key = `${ref?.collectionName}/${ref?.id}`;
+          const data = store.get(key);
+          return {
+            exists: () => Boolean(data),
+            data: () => (data ? { ...data } : undefined),
+          } as any;
+        }),
+        set: vi.fn((ref: any, data: any) => {
+          store.set(`${ref?.collectionName}/${ref?.id}`, data);
+        }),
+        update: vi.fn((ref: any, data: any) => {
+          const key = `${ref?.collectionName}/${ref?.id}`;
+          store.set(key, { ...(store.get(key) || {}), ...data });
+        }),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
+
+    const spanningSub = {
+      id: "sub-span-meta",
+      customerId: "cust-span-meta",
+      planTier: "regular",
+      status: "active",
+      startDate: "2026-08-15",
+      endDate: "2026-09-15",
+      billingCycle: "monthly",
+      autoRenew: true,
+      quantity: 1,
+      pricingMatrixSnapshot: { lunch: 100 },
+    } as any;
+
+    vi.mocked(paymentRepository.getByCustomerId).mockImplementation(async () => [
+      { ...store.get("payments/pay-both-meta") },
+    ]);
+
+    // Cycle 1: 2026-08-15..2026-09-15 (paymentDate 2026-09-02 falls inside Cycle 1)
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      {
+        id: "ord-span-1",
+        subscriptionId: "sub-span-meta",
+        date: "2026-09-01",
+        mealType: "lunch",
+        status: "delivered",
+      },
+    ] as any);
+    await billingService.processSubscriptionEnd(spanningSub, "2026-09-16");
+
+    const inv1 = store.get("invoices/inv_sub-span-meta_2026-09-15");
+    expect(inv1.collectedAmount).toBe(100);
+    expect(inv1.status).toBe("paid");
+    // Payment record is atomically stamped with Cycle 1's invoiceId
+    expect(store.get("payments/pay-both-meta").invoiceId).toBe(
+      "inv_sub-span-meta_2026-09-15",
+    );
+
+    // Cycle 2: 2026-09-16..2026-09-30 (even if paymentRepository still returns invoiceId: null, attribution rule also excludes it)
+    vi.mocked(paymentRepository.getByCustomerId).mockResolvedValueOnce([
+      {
+        id: "pay-both-meta",
+        subscriptionId: "sub-span-meta",
+        customerId: "cust-span-meta",
+        status: "verified",
+        purpose: "usage",
+        amount: 100,
+        paymentDate: "2026-09-02",
+        billingMonth: "2026-09",
+        invoiceId: null,
+      } as any,
+    ]);
+    const nextSub = {
+      ...spanningSub,
+      startDate: "2026-09-16",
+      endDate: "2026-09-30",
+      lastBilledDate: "2026-09-15",
+      lastInvoiceId: "inv_sub-span-meta_2026-09-15",
+    };
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValueOnce([
+      {
+        id: "ord-span-2",
+        subscriptionId: "sub-span-meta",
+        date: "2026-09-20",
+        mealType: "lunch",
+        status: "delivered",
+      },
+    ] as any);
+    await billingService.processSubscriptionEnd(nextSub, "2026-10-01");
+
+    const inv2 = store.get("invoices/inv_sub-span-meta_2026-09-30");
+    expect(inv2.collectedAmount).toBe(0);
+    expect(inv2.status).toBe("issued");
+    expect(inv1.collectedAmount + inv2.collectedAmount).toBe(100);
+  });
+
+  it("R5.5/R5.14: reconcileCancelledOrdersForIssuedInvoices adjusts issued/overdue/paid regular invoices idempotently and skips inv_addon_* and void", async () => {
+    const { accountsRepository } = await import(
+      "@/shared/services/firestore/accountsRepository"
+    );
+    const { getDoc, runTransaction } = await import("firebase/firestore");
+
+    const docs: Record<string, any> = {
+      "invoices/inv_sub-rec_2026-10-31": {
+        id: "inv_sub-rec_2026-10-31",
+        invoiceNumber: "INV-REC-1",
+        customerId: "cust-rec",
+        subscriptionId: "sub-rec",
+        lineItems: [
+          { description: "Regular Plan", quantity: 1, unitPrice: 1000, amount: 1000 },
+        ],
+        subtotal: 1000,
+        totalAmount: 1000,
+        paidAmount: 0,
+        collectedAmount: 0,
+        status: "issued",
+        billingPeriodStart: "2026-10-01",
+        billingPeriodEnd: "2026-10-31",
+      },
+      "invoices/inv_addon_sub-rec_2026-10-31": {
+        id: "inv_addon_sub-rec_2026-10-31",
+        customerId: "cust-rec",
+        subscriptionId: "sub-rec",
+        lineItems: [{ description: "Addon", quantity: 1, unitPrice: 50, amount: 50 }],
+        subtotal: 50,
+        totalAmount: 50,
+        status: "issued",
+        billingPeriodStart: "2026-10-01",
+        billingPeriodEnd: "2026-10-31",
+      },
+      "invoices/inv_void_1": {
+        id: "inv_void_1",
+        customerId: "cust-rec",
+        subscriptionId: "sub-rec",
+        lineItems: [],
+        subtotal: 500,
+        totalAmount: 500,
+        status: "void",
+        billingPeriodStart: "2026-10-01",
+        billingPeriodEnd: "2026-10-31",
+      },
+    };
+
+    const getAllSpy = vi
+      .spyOn(accountsRepository, "getAllInvoices")
+      .mockImplementation(async () => Object.values(docs));
+
+    vi.mocked(subscriptionRepository as any).getById = vi.fn().mockResolvedValue({
+      id: "sub-rec",
+      customerId: "cust-rec",
+      planTier: "regular",
+      quantity: 1,
+    });
+
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([
+      {
+        id: "ord_cancel_1",
+        subscriptionId: "sub-rec",
+        customerId: "cust-rec",
+        date: "2026-10-12",
+        mealType: "lunch",
+        status: "cancelled",
+        isAddon: false,
+        price: 100,
+      },
+      {
+        id: "ord_addon_cancel",
+        subscriptionId: "sub-rec",
+        customerId: "cust-rec",
+        date: "2026-10-12",
+        mealType: "lunch",
+        status: "cancelled",
+        isAddon: true,
+        price: 50,
+      },
+    ] as any);
+
+    vi.mocked(getDoc).mockImplementation(async (ref: any) => {
+      const key = `invoices/${ref?.id}`;
+      return {
+        exists: () => Boolean(docs[key]),
+        data: () => docs[key],
+      } as any;
+    });
+
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb) => {
+      const txn = {
+        get: vi.fn(async (ref: any) => {
+          const key = `invoices/${ref?.id}`;
+          return {
+            exists: () => Boolean(docs[key]),
+            data: () => docs[key],
+          } as any;
+        }),
+        set: vi.fn((ref: any, data: any) => {
+          docs[`invoices/${ref?.id}`] = data;
+        }),
+        update: vi.fn((ref: any, data: any) => {
+          const key = `invoices/${ref?.id}`;
+          docs[key] = { ...docs[key], ...data };
+        }),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
+
+    const first = await billingService.reconcileCancelledOrdersForIssuedInvoices();
+    expect(first.invoicesChecked).toBe(1);
+    expect(first.invoicesAdjusted).toBe(1);
+    expect(first.totalDeducted).toBe(100);
+    expect(docs["invoices/inv_sub-rec_2026-10-31"].totalAmount).toBe(900);
+    expect(docs["invoices/inv_addon_sub-rec_2026-10-31"].totalAmount).toBe(50);
+    expect(docs["invoices/inv_void_1"].totalAmount).toBe(500);
+
+    // Second call must be idempotent
+    const second = await billingService.reconcileCancelledOrdersForIssuedInvoices();
+    expect(second.invoicesAdjusted).toBe(0);
+    expect(second.totalDeducted).toBe(0);
+    expect(docs["invoices/inv_sub-rec_2026-10-31"].totalAmount).toBe(900);
+    getAllSpy.mockRestore();
   });
 });
 

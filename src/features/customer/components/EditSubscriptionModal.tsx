@@ -56,13 +56,17 @@ export function EditSubscriptionModal({
   );
 
   let calculatedDailyPrice = subscription.pricePerDaySnapshot || 0;
-  if (!calculatedDailyPrice && plan.pricingMatrix) {
-    const activeMeals = [];
-    if (enabledMeals.breakfast) activeMeals.push("breakfast");
-    if (enabledMeals.lunch) activeMeals.push("lunch");
-    if (enabledMeals.dinner) activeMeals.push("dinner");
-    const key = activeMeals.join("_") as keyof typeof plan.pricingMatrix;
-    calculatedDailyPrice = plan.pricingMatrix[key] || plan.pricePerDay;
+  if (!calculatedDailyPrice) {
+    if (plan.pricingMatrix) {
+      const activeMeals = [];
+      if (enabledMeals.breakfast) activeMeals.push("breakfast");
+      if (enabledMeals.lunch) activeMeals.push("lunch");
+      if (enabledMeals.dinner) activeMeals.push("dinner");
+      const key = activeMeals.join("_") as keyof typeof plan.pricingMatrix;
+      calculatedDailyPrice = plan.pricingMatrix[key] || plan.pricePerDay;
+    } else {
+      calculatedDailyPrice = plan.pricePerDay;
+    }
   }
 
   const buildNextPreferences = (): MealPreference[] =>

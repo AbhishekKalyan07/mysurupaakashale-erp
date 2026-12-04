@@ -64,13 +64,33 @@ describe("logger PII sanitization", () => {
 
     logger.error(dirtyErr, { email: "secret@example.com", orderId: "ord-1" });
 
-    if (vi.mocked(Sentry.captureException).mock.calls.length > 0) {
-      const sentErr = vi.mocked(Sentry.captureException).mock.calls[0][0] as any;
-      expect(sentErr.message).toBe("Payment failed");
-      expect(sentErr.phone).toBeUndefined();
-      expect(sentErr.bankAccount).toBeUndefined();
-    }
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1);
+    const sentErr = vi.mocked(Sentry.captureException).mock.calls[0][0] as any;
+    expect(sentErr.message).toBe("Payment failed");
+    expect(sentErr.phone).toBeUndefined();
+    expect(sentErr.bankAccount).toBeUndefined();
     errSpy.mockRestore();
     vi.unstubAllEnvs();
+  });
+
+  it("serializes valid Dates as ISO strings and invalid Dates as null", async () => {
+    const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+    const { logger } = await import("../logger");
+
+    const validDate = new Date("2026-01-15T10:30:00.000Z");
+    const invalidDate = new Date("not-a-valid-date");
+
+    expect(() =>
+      logger.info("Date serialization test", {
+        validDate,
+        invalidDate,
+      }),
+    ).not.toThrow();
+
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    const loggedStr = infoSpy.mock.calls[0][0] as string;
+    expect(loggedStr).toContain('"validDate":"2026-01-15T10:30:00.000Z"');
+    expect(loggedStr).toContain('"invalidDate":null');
+    infoSpy.mockRestore();
   });
 });

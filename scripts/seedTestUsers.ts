@@ -100,6 +100,11 @@ async function seedTestUsers() {
         profileData.zoneId = null;
       }
 
+      if (user.role === 'kitchen') {
+        profileData.displayId = 'KTCH-T001';
+        profileData.kitchenId = 'test-kitchen';
+      }
+
       if (user.role === 'delivery_partner') {
         profileData.phone = '9998887776';
         profileData.displayId = 'DP-T001';

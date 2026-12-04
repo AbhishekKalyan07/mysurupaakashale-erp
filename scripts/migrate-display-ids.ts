@@ -23,6 +23,10 @@ if (!confirmProd) {
     console.error('❌ BLOCKED: --confirm-production requires a valid non-test --project=<projectId>.');
     process.exit(1);
   }
+  if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+    console.error('❌ BLOCKED: Unset FIRESTORE_EMULATOR_HOST and FIREBASE_AUTH_EMULATOR_HOST before running --confirm-production.');
+    process.exit(1);
+  }
   const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_KEY || path.resolve(__dirname, '../service-account.json');
 
   if (!fs.existsSync(serviceAccountPath)) {

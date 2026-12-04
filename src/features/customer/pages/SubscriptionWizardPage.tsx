@@ -216,19 +216,48 @@ export function SubscriptionWizardPage() {
   });
   const watchedPincode = watch("pincode");
 
+  const activeLunchOptions = (
+    plan?.mealSlots?.find((s) => s.mealType === "lunch")?.options || []
+  ).filter((o) => o.isActive !== false && o.isCustomerSelectable !== false);
+  const activeDinnerOptions = (
+    plan?.mealSlots?.find((s) => s.mealType === "dinner")?.options || []
+  ).filter((o) => o.isActive !== false && o.isCustomerSelectable !== false);
+
+  const isLunchSelectionValid =
+    !enabledMeals.lunch || activeLunchOptions.some((o) => o.id === lunchOptionId);
+  const isDinnerSelectionValid =
+    !enabledMeals.dinner || activeDinnerOptions.some((o) => o.id === dinnerOptionId);
+  const areMealSelectionsValid = isLunchSelectionValid && isDinnerSelectionValid;
+
+  const handleProceedToAddress = () => {
+    if (!isLunchSelectionValid) {
+      toast.error(
+        "Please select a valid lunch option or uncheck Lunch before continuing.",
+      );
+      return;
+    }
+    if (!isDinnerSelectionValid) {
+      toast.error(
+        "Please select a valid dinner option or uncheck Dinner before continuing.",
+      );
+      return;
+    }
+    setStep(2);
+  };
+
   // Initialize selected options once plan is loaded (via effect, never during render)
   useEffect(() => {
     if (plan && !lunchOptionId && !dinnerOptionId) {
       const lunchSlot = plan.mealSlots?.find((s) => s.mealType === "lunch");
       const dinnerSlot = plan.mealSlots?.find((s) => s.mealType === "dinner");
-      const activeLunchOptions = (lunchSlot?.options || []).filter(
+      const selectableLunchOptions = (lunchSlot?.options || []).filter(
         (o) => o.isActive !== false && o.isCustomerSelectable !== false,
       );
-      const activeDinnerOptions = (dinnerSlot?.options || []).filter(
+      const selectableDinnerOptions = (dinnerSlot?.options || []).filter(
         (o) => o.isActive !== false && o.isCustomerSelectable !== false,
       );
-      setLunchOptionId(activeLunchOptions[0]?.id || "");
-      setDinnerOptionId(activeDinnerOptions[0]?.id || "");
+      setLunchOptionId(selectableLunchOptions[0]?.id || "");
+      setDinnerOptionId(selectableDinnerOptions[0]?.id || "");
     }
   }, [plan, lunchOptionId, dinnerOptionId]);
 
@@ -353,6 +382,12 @@ export function SubscriptionWizardPage() {
   // Submit Draft
   const handleConfirmSubscription = async () => {
     if (!plan || !selectedAddressId) return;
+    if (!isLunchSelectionValid || !isDinnerSelectionValid) {
+      setSubmissionError(
+        "Selected lunch or dinner slot does not have a valid active option. Please update your meal selection.",
+      );
+      return;
+    }
 
     setSubmittingDraft(true);
     setSubmissionError(null);
@@ -592,10 +627,12 @@ export function SubscriptionWizardPage() {
                 </h3>
               </label>
               <div className="pl-8 space-y-3">
-                {plan?.mealSlots
-                  ?.find((s) => s.mealType === "lunch")
-                  ?.options?.filter((o) => o.isActive !== false && o.isCustomerSelectable !== false)
-                  ?.map((option) => (
+                {activeLunchOptions.length === 0 && enabledMeals.lunch && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 font-sans">
+                    No active customer-selectable lunch options are available for this plan. Uncheck Lunch or switch plans to continue.
+                  </p>
+                )}
+                {activeLunchOptions.map((option) => (
                     <label
                       key={option.id}
                       className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -643,10 +680,12 @@ export function SubscriptionWizardPage() {
                 </h3>
               </label>
               <div className="pl-8 space-y-3">
-                {plan?.mealSlots
-                  ?.find((s) => s.mealType === "dinner")
-                  ?.options?.filter((o) => o.isActive !== false && o.isCustomerSelectable !== false)
-                  ?.map((option) => (
+                {activeDinnerOptions.length === 0 && enabledMeals.dinner && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 font-sans">
+                    No active customer-selectable dinner options are available for this plan. Uncheck Dinner or switch plans to continue.
+                  </p>
+                )}
+                {activeDinnerOptions.map((option) => (
                     <label
                       key={option.id}
                       className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -681,7 +720,8 @@ export function SubscriptionWizardPage() {
 
           <div className="flex justify-end pt-6 border-t border-rice-300">
             <Button
-              onClick={() => setStep(2)}
+              onClick={handleProceedToAddress}
+              disabled={!areMealSelectionsValid}
               className="flex items-center gap-2 font-sans font-semibold"
             >
               Continue to Address <ArrowRight size={16} />
@@ -1156,7 +1196,7 @@ export function SubscriptionWizardPage() {
 
                 <Button
                   onClick={handleConfirmSubscription}
-                  disabled={submittingDraft || !selectedAddressId}
+                  disabled={submittingDraft || !selectedAddressId || !areMealSelectionsValid}
                   className="w-full font-sans font-semibold uppercase tracking-wider text-xs py-3"
                 >
                   {submittingDraft ? "Creating Draft..." : "Confirm & Proceed"}

@@ -67,7 +67,7 @@ vi.mock("firebase/firestore", () => ({
           }
         }),
       };
-      await cb(txn);
+      return await cb(txn);
     });
     txnQueue = run.catch(() => {});
     return run;
@@ -611,5 +611,85 @@ describe("Phase D.5 — addTodayAddon Business Operation & Verification Suite", 
     expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31")?.totalAmount).toBe(40);
     expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31_r2")?.status).toBe("issued");
     expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31_r2")?.totalAmount).toBe(40);
+  });
+
+  // 20. R5.4 & R5.6: Attempt-local transaction state across retries
+  it("isolates actualOrderId, actualInvoiceId, and isDuplicate per transaction attempt on retry", async () => {
+    const { runTransaction } = await import("firebase/firestore");
+    const { auditRepository } = await import("@/shared/services/firestore/auditRepository");
+
+    vi.mocked(runTransaction).mockImplementationOnce(async (_db, cb) => {
+      // Simulate Attempt 1 seeing a stale active order (which sets attempt-local isDuplicate = true)
+      // and throwing a transaction contention error before commit.
+      const attempt1Txn = {
+        get: vi.fn(async (docRef: any) => {
+          if (docRef.collectionName === "orders" || docRef.path?.startsWith("orders/")) {
+            return {
+              exists: () => true,
+              data: () => ({
+                id: docRef.id,
+                status: "scheduled",
+                invoiceId: "inv_addon_stale_attempt1",
+              }),
+            };
+          }
+          return { exists: () => false, data: () => undefined };
+        }),
+        set: vi.fn(),
+        update: vi.fn(),
+      };
+      await cb(attempt1Txn as any);
+
+      // Simulate Attempt 2 after concurrent state resolves cleanly
+      const attempt2Txn = {
+        get: vi.fn(async (docRef: any) => {
+          if (docRef.collectionName === "orders" || docRef.path?.startsWith("orders/")) {
+            const order = inMemoryOrders.get(docRef.id);
+            return {
+              exists: () => !!order,
+              data: () => (order ? { ...order } : undefined),
+            };
+          }
+          if (docRef.collectionName === "invoices" || docRef.path?.startsWith("invoices/")) {
+            const invoice = inMemoryInvoices.get(docRef.id);
+            return {
+              exists: () => !!invoice,
+              data: () => (invoice ? { ...invoice } : undefined),
+            };
+          }
+          return { exists: () => false, data: () => undefined };
+        }),
+        set: vi.fn((docRef: any, data: any) => {
+          if (docRef.collectionName === "orders" || docRef.path?.startsWith("orders/")) {
+            inMemoryOrders.set(docRef.id, { ...data, id: docRef.id });
+          } else if (docRef.collectionName === "invoices" || docRef.path?.startsWith("invoices/")) {
+            inMemoryInvoices.set(docRef.id, { ...data, id: docRef.id });
+          }
+        }),
+        update: vi.fn(),
+      };
+      return await cb(attempt2Txn as any);
+    });
+
+    const res = await orderService.addTodayAddon(
+      "sub-1",
+      "lunch",
+      "addon_paneer",
+      1,
+      TIME_LUNCH_BEFORE,
+    );
+
+    expect(res.alreadyExists).toBe(false);
+    expect(res.invoiceId).toBe("inv_addon_sub-1_2026-12-31");
+    expect(res.orderId).toBe("ord_sub-1_2026-08-01_lunch_addon_addon_paneer");
+    expect(auditRepository.logAction).toHaveBeenCalledWith(
+      "addon_ordered",
+      "cust-1",
+      "customer",
+      "Customer 1",
+      res.orderId,
+      "order",
+      expect.objectContaining({ invoiceId: res.invoiceId }),
+    );
   });
 });

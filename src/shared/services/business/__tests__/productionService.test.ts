@@ -516,6 +516,25 @@ describe("productionService", () => {
           expect.any(Object),
         );
       });
+
+      it("allows reopened orders to transition to preparing (R5.11)", async () => {
+        vi.mocked(orderRepository.getById).mockResolvedValue({
+          status: "reopened",
+        } as any);
+        await ProductionService.startPreparing("o1", adminId);
+        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
+          status: "preparing",
+        });
+        expect(auditRepository.logAction).toHaveBeenCalledWith(
+          "production_preparing",
+          adminId,
+          "admin",
+          "Admin",
+          "o1",
+          "order",
+          { oldStatus: "reopened", newStatus: "preparing" },
+        );
+      });
     });
 
     describe("markReady", () => {
@@ -544,6 +563,25 @@ describe("productionService", () => {
         expect(orderRepository.update).toHaveBeenCalledWith("o1", {
           status: "ready_for_pickup",
         });
+      });
+
+      it("allows reopened orders to transition to ready_for_pickup (R5.11)", async () => {
+        vi.mocked(orderRepository.getById).mockResolvedValue({
+          status: "reopened",
+        } as any);
+        await ProductionService.markReady("o1", adminId);
+        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
+          status: "ready_for_pickup",
+        });
+        expect(auditRepository.logAction).toHaveBeenCalledWith(
+          "production_ready",
+          adminId,
+          "admin",
+          "Admin",
+          "o1",
+          "order",
+          { oldStatus: "reopened", newStatus: "ready_for_pickup" },
+        );
       });
     });
   });

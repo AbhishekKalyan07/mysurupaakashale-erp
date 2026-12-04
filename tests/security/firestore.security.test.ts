@@ -27,6 +27,10 @@ import {
   deleteDoc,
   addDoc,
   collection,
+  collectionGroup,
+  getDocs,
+  writeBatch,
+  runTransaction,
   serverTimestamp,
 } from '@firebase/firestore';
 
@@ -654,6 +658,19 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
         entityType: 'subscription',
         entityId: 'sub-a',
         timestamp: new Date(),
+      }));
+    });
+
+    it('ALLOW: Accounts can create credit_adjusted audit log with userId entityId without subscription lookup', async () => {
+      const accountsDb = env.authenticatedContext(ACCOUNTS_UID).firestore();
+      await assertSucceeds(addDoc(collection(accountsDb, 'auditLogs'), {
+        performedBy: ACCOUNTS_UID,
+        performedByRole: 'accounts',
+        action: 'credit_adjusted',
+        entityType: 'user',
+        entityId: CUSTOMER_A_UID,
+        timestamp: new Date(),
+        details: { delta: 100 },
       }));
     });
 
@@ -1667,20 +1684,208 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
       });
 
       const custADb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
-      await assertSucceeds(
-        setDoc(doc(custADb, 'payments', 'pay-valid-invoice'), {
-          id: 'pay-valid-invoice',
+      const batch = writeBatch(custADb);
+      batch.set(doc(custADb, 'payments', 'pay-valid-invoice'), {
+        id: 'pay-valid-invoice',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-a',
+        invoiceId: 'invoice-a',
+        amount: 1200,
+        currency: 'INR',
+        paymentMethod: 'upi',
+        referenceNumber: 'UTR-1234567890',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      });
+      batch.set(doc(custADb, 'paymentLocks', 'invoice-a'), {
+        customerId: CUSTOMER_A_UID,
+        invoiceId: 'invoice-a',
+        paymentId: 'pay-valid-invoice',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await assertSucceeds(batch.commit());
+    });
+
+    it('DENY/ALLOW (R5.10): paymentLocks enforces atomic single-pending-payment uniqueness per invoice', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'invoices', 'invoice-lock-a'), {
+          id: 'invoice-lock-a',
           customerId: CUSTOMER_A_UID,
           subscriptionId: 'sub-a',
-          invoiceId: 'invoice-a',
+          totalAmount: 1200,
+          subtotal: 1200,
+          status: 'issued',
+          lineItems: [{ description: 'Meal', quantity: 1, unitPrice: 1200, amount: 1200 }],
+          currency: 'INR',
+        });
+        await setDoc(doc(db, 'invoices', 'invoice-lock-b'), {
+          id: 'invoice-lock-b',
+          customerId: CUSTOMER_B_UID,
+          subscriptionId: 'sub-b',
+          totalAmount: 1200,
+          subtotal: 1200,
+          status: 'issued',
+          lineItems: [{ description: 'Meal', quantity: 1, unitPrice: 1200, amount: 1200 }],
+          currency: 'INR',
+        });
+        await setDoc(doc(db, 'subscriptions', 'sub-a'), {
+          id: 'sub-a',
+          customerId: CUSTOMER_A_UID,
+          status: 'active',
+        });
+      });
+
+      const custADb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      // 1. Payment with invoiceId WITHOUT atomic paymentLocks create -> DENY
+      await assertFails(
+        setDoc(doc(custADb, 'payments', 'pay-no-lock'), {
+          id: 'pay-no-lock',
+          customerId: CUSTOMER_A_UID,
+          subscriptionId: 'sub-a',
+          invoiceId: 'invoice-lock-a',
           amount: 1200,
           currency: 'INR',
           paymentMethod: 'upi',
-          referenceNumber: 'UTR-1234567890',
+          referenceNumber: 'UTR-NOLOCK',
           status: 'pending',
           createdAt: serverTimestamp(),
         }),
       );
+
+      // 2. Orphan paymentLocks create WITHOUT atomic payment -> DENY
+      await assertFails(
+        setDoc(doc(custADb, 'paymentLocks', 'invoice-lock-a'), {
+          customerId: CUSTOMER_A_UID,
+          invoiceId: 'invoice-lock-a',
+          paymentId: 'pay-ghost',
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
+
+      // 3. Payment + paymentLocks for another customer's invoice -> DENY
+      const badOwnerBatch = writeBatch(custADb);
+      badOwnerBatch.set(doc(custADb, 'payments', 'pay-foreign-inv'), {
+        id: 'pay-foreign-inv',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-a',
+        invoiceId: 'invoice-lock-b',
+        amount: 1200,
+        currency: 'INR',
+        paymentMethod: 'upi',
+        referenceNumber: 'UTR-FOREIGN',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      });
+      badOwnerBatch.set(doc(custADb, 'paymentLocks', 'invoice-lock-b'), {
+        customerId: CUSTOMER_A_UID,
+        invoiceId: 'invoice-lock-b',
+        paymentId: 'pay-foreign-inv',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await assertFails(badOwnerBatch.commit());
+
+      // 4. First atomic transaction creates payment + paymentLocks -> ALLOW
+      await assertSucceeds(
+        runTransaction(custADb, async (txn) => {
+          const lockRef = doc(custADb, 'paymentLocks', 'invoice-lock-a');
+          const lockSnap = await txn.get(lockRef);
+          expect(lockSnap.exists()).toBe(false);
+          txn.set(doc(custADb, 'payments', 'pay-lock-1'), {
+            id: 'pay-lock-1',
+            customerId: CUSTOMER_A_UID,
+            subscriptionId: 'sub-a',
+            invoiceId: 'invoice-lock-a',
+            amount: 1200,
+            currency: 'INR',
+            paymentMethod: 'upi',
+            referenceNumber: 'UTR-1',
+            status: 'pending',
+            createdAt: serverTimestamp(),
+          });
+          txn.set(lockRef, {
+            customerId: CUSTOMER_A_UID,
+            invoiceId: 'invoice-lock-a',
+            paymentId: 'pay-lock-1',
+            status: 'pending',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }),
+      );
+
+      // 5. Second submission for the SAME invoiceId while lock exists -> DENY
+      const dupBatch = writeBatch(custADb);
+      dupBatch.set(doc(custADb, 'payments', 'pay-lock-2'), {
+        id: 'pay-lock-2',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-a',
+        invoiceId: 'invoice-lock-a',
+        amount: 1200,
+        currency: 'INR',
+        paymentMethod: 'upi',
+        referenceNumber: 'UTR-2',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      });
+      dupBatch.set(doc(custADb, 'paymentLocks', 'invoice-lock-a'), {
+        customerId: CUSTOMER_A_UID,
+        invoiceId: 'invoice-lock-a',
+        paymentId: 'pay-lock-2',
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await assertFails(dupBatch.commit());
+
+      // 6. Customer cannot delete or update paymentLocks; Admin can delete paymentLocks
+      await assertFails(deleteDoc(doc(custADb, 'paymentLocks', 'invoice-lock-a')));
+      await assertFails(updateDoc(doc(custADb, 'paymentLocks', 'invoice-lock-a'), { status: 'released' }));
+
+      const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+      await assertSucceeds(deleteDoc(doc(adminDb, 'paymentLocks', 'invoice-lock-a')));
+    });
+
+    it('ALLOW/DENY (R5.16): Admin and Accounts can run collectionGroup(ledger) query including orphan-parent entries; Customer cannot', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, `users/${CUSTOMER_A_UID}/ledger`, 'cg-entry-1'), {
+          id: 'cg-entry-1',
+          customerId: CUSTOMER_A_UID,
+          type: 'cycle_credit',
+          amount: 150,
+          balanceAfter: 150,
+        });
+        // Orphan parent: users/orphan-user-id does NOT exist
+        await setDoc(doc(db, 'users/orphan-user-id/ledger', 'cg-entry-orphan'), {
+          id: 'cg-entry-orphan',
+          customerId: 'orphan-user-id',
+          type: 'manual_adjustment',
+          amount: 300,
+          balanceAfter: 300,
+        });
+      });
+
+      const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+      const adminSnap = await assertSucceeds(getDocs(collectionGroup(adminDb, 'ledger')));
+      expect(adminSnap.docs.map((d) => d.id)).toEqual(
+        expect.arrayContaining(['cg-entry-1', 'cg-entry-orphan']),
+      );
+
+      const accountsDb = env.authenticatedContext(ACCOUNTS_UID).firestore();
+      const accountsSnap = await assertSucceeds(getDocs(collectionGroup(accountsDb, 'ledger')));
+      expect(accountsSnap.docs.map((d) => d.id)).toEqual(
+        expect.arrayContaining(['cg-entry-1', 'cg-entry-orphan']),
+      );
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(getDocs(collectionGroup(custDb, 'ledger')));
     });
 
     // ── Finance Role Authorization Matrix (Admin vs Accounts) ────────────────
@@ -1844,16 +2049,184 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
         deliveryPartnerId: null,
         updatedAt: new Date(),
       }));
-      // 4. Valid routing update switches to second owned address while preserving deliveryPartnerId
+      // 4. Valid routing update switches to second owned address with matching snapshot while preserving deliveryPartnerId
       await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-routing-a'), {
         deliveryAddressId: 'addr-a2',
         zoneId: 'zone-1',
         kitchenId: 'kitchen-1',
         deliveryPartnerId: DELIVERY_UID,
+        address: '9 Cross , Mysuru, 570001',
+        addressCoords: null,
         updatedAt: new Date(),
       }));
       const updatedOrdSnap = await getDoc(doc(custDb, 'orders', 'ord-routing-a'));
       expect(updatedOrdSnap.data()?.deliveryAddressId).toBe('addr-a2');
+      expect(updatedOrdSnap.data()?.address).toBe('9 Cross , Mysuru, 570001');
+    });
+
+    it('ALLOW/DENY (R3.11): Routing update requires matching address and addressCoords snapshots', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await updateDoc(doc(db, 'users', CUSTOMER_A_UID), { addressIds: ['addr-a', 'addr-geo'] });
+        await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-a'), {
+          id: 'addr-a', line1: '1 Main', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
+        });
+        await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-geo'), {
+          id: 'addr-geo', line1: '42 Lake Rd', line2: '2nd Stage', city: 'Mysuru', pincode: '570001',
+          lat: 12.2958, lng: 76.6394, zoneId: 'zone-1',
+        });
+        await setDoc(doc(db, 'deliveryZones', 'zone-1'), {
+          id: 'zone-1', pincodes: ['570001'], kitchenId: 'kitchen-1',
+        });
+        await setDoc(doc(db, 'orders', 'ord-snap-a'), {
+          customerId: CUSTOMER_A_UID,
+          status: 'scheduled',
+          kitchenStatus: 'scheduled',
+          date: '2099-05-05',
+          mealType: 'lunch',
+          deliveryAddressId: 'addr-a',
+          zoneId: 'zone-1',
+          kitchenId: 'kitchen-1',
+          deliveryPartnerId: DELIVERY_UID,
+          address: '1 Main , Mysuru, 570001',
+          addressCoords: null,
+        });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      // Spoofed address string -> DENY
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-snap-a'), {
+        deliveryAddressId: 'addr-geo',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: DELIVERY_UID,
+        address: '999 Spoofed St, Mysuru, 570001',
+        addressCoords: { lat: 12.2958, lng: 76.6394 },
+        updatedAt: new Date(),
+      }));
+      // Spoofed addressCoords -> DENY
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-snap-a'), {
+        deliveryAddressId: 'addr-geo',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: DELIVERY_UID,
+        address: '42 Lake Rd 2nd Stage, Mysuru, 570001',
+        addressCoords: { lat: 0, lng: 0 },
+        updatedAt: new Date(),
+      }));
+      // Missing snapshot (stale previous address) -> DENY
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-snap-a'), {
+        deliveryAddressId: 'addr-geo',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: DELIVERY_UID,
+        updatedAt: new Date(),
+      }));
+      // Matching address and coords snapshot -> ALLOW
+      await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-snap-a'), {
+        deliveryAddressId: 'addr-geo',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
+        deliveryPartnerId: DELIVERY_UID,
+        address: '42 Lake Rd 2nd Stage, Mysuru, 570001',
+        addressCoords: { lat: 12.2958, lng: 76.6394 },
+        updatedAt: new Date(),
+      }));
+    });
+
+    it('ALLOW/DENY (R3.3): Zone change requires driver reset to null unless partner is active and serves new zone', async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await updateDoc(doc(db, 'users', CUSTOMER_A_UID), { addressIds: ['addr-z1', 'addr-z2'] });
+        await updateDoc(doc(db, 'users', DELIVERY_UID), { zoneIds: ['zone-1'] });
+        await updateDoc(doc(db, 'users', DELIVERY_B_UID), { zoneIds: ['zone-1', 'zone-2'] });
+        await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-z1'), {
+          id: 'addr-z1', line1: '1 Main', city: 'Mysuru', pincode: '570001', zoneId: 'zone-1',
+        });
+        await setDoc(doc(db, 'users', CUSTOMER_A_UID, 'addresses', 'addr-z2'), {
+          id: 'addr-z2', line1: '2 Cross', city: 'Mysuru', pincode: '570002', zoneId: 'zone-2',
+        });
+        await setDoc(doc(db, 'deliveryZones', 'zone-1'), {
+          id: 'zone-1', pincodes: ['570001'], kitchenId: 'kitchen-1',
+        });
+        await setDoc(doc(db, 'deliveryZones', 'zone-2'), {
+          id: 'zone-2', pincodes: ['570002'], kitchenId: 'kitchen-2',
+        });
+        await setDoc(doc(db, 'orders', 'ord-zone-a'), {
+          customerId: CUSTOMER_A_UID,
+          status: 'scheduled',
+          kitchenStatus: 'scheduled',
+          date: '2099-05-05',
+          mealType: 'lunch',
+          deliveryAddressId: 'addr-z1',
+          zoneId: 'zone-1',
+          kitchenId: 'kitchen-1',
+          deliveryPartnerId: DELIVERY_UID,
+          driverName: 'Driver A',
+          driverPhone: '9000000001',
+          address: '1 Main , Mysuru, 570001',
+          addressCoords: null,
+        });
+        await setDoc(doc(db, 'orders', 'ord-zone-b'), {
+          customerId: CUSTOMER_A_UID,
+          status: 'scheduled',
+          kitchenStatus: 'scheduled',
+          date: '2099-05-05',
+          mealType: 'lunch',
+          deliveryAddressId: 'addr-z1',
+          zoneId: 'zone-1',
+          kitchenId: 'kitchen-1',
+          deliveryPartnerId: DELIVERY_B_UID,
+          driverName: 'Driver B',
+          driverPhone: '9000000002',
+          address: '1 Main , Mysuru, 570001',
+          addressCoords: null,
+        });
+      });
+
+      const custDb = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      // 1. Retaining DELIVERY_UID (only serves zone-1) when moving to zone-2 -> DENY
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-zone-a'), {
+        deliveryAddressId: 'addr-z2',
+        zoneId: 'zone-2',
+        kitchenId: 'kitchen-2',
+        deliveryPartnerId: DELIVERY_UID,
+        address: '2 Cross , Mysuru, 570002',
+        addressCoords: null,
+        updatedAt: new Date(),
+      }));
+      // 2. Resetting deliveryPartnerId to null without resetting driverName/driverPhone -> DENY
+      await assertFails(updateDoc(doc(custDb, 'orders', 'ord-zone-a'), {
+        deliveryAddressId: 'addr-z2',
+        zoneId: 'zone-2',
+        kitchenId: 'kitchen-2',
+        deliveryPartnerId: null,
+        address: '2 Cross , Mysuru, 570002',
+        addressCoords: null,
+        updatedAt: new Date(),
+      }));
+      // 3. Retaining DELIVERY_B_UID (active and serves zone-2) across zone change -> ALLOW
+      await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-zone-b'), {
+        deliveryAddressId: 'addr-z2',
+        zoneId: 'zone-2',
+        kitchenId: 'kitchen-2',
+        deliveryPartnerId: DELIVERY_B_UID,
+        address: '2 Cross , Mysuru, 570002',
+        addressCoords: null,
+        updatedAt: new Date(),
+      }));
+      // 4. Resetting deliveryPartnerId, driverName, and driverPhone together to null across zone change -> ALLOW
+      await assertSucceeds(updateDoc(doc(custDb, 'orders', 'ord-zone-a'), {
+        deliveryAddressId: 'addr-z2',
+        zoneId: 'zone-2',
+        kitchenId: 'kitchen-2',
+        deliveryPartnerId: null,
+        driverName: null,
+        driverPhone: null,
+        address: '2 Cross , Mysuru, 570002',
+        addressCoords: null,
+        updatedAt: new Date(),
+      }));
     });
 
     it('ALLOW/DENY: Customer selectedOptionId update on order validates mealPlans slot options', async () => {
@@ -2019,8 +2392,8 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
         deliveryPartnerId: DELIVERY_UID,
         isActive: true,
       }));
-      await assertFails(setDoc(doc(attackerDb, 'users', 'self-reg-attacker-2'), {
-        id: 'self-reg-attacker-2',
+      await assertFails(setDoc(doc(attackerDb, 'users', 'self-reg-attacker'), {
+        id: 'self-reg-attacker',
         role: 'customer',
         mealDeliveryPartners: { lunch: DELIVERY_UID },
         isActive: true,

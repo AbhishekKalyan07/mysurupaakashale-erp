@@ -441,7 +441,7 @@ export class ProductionService {
     const order = await orderRepository.getById(orderId);
     if (!order) throw new Error(`Order ${orderId} not found.`);
     if (order.status === "preparing") return; // Idempotency
-    if (order.status !== "scheduled") {
+    if (order.status !== "scheduled" && order.status !== "reopened") {
       throw new Error(`Cannot transition from ${order.status} to preparing.`);
     }
 
@@ -466,7 +466,7 @@ export class ProductionService {
     const order = await orderRepository.getById(orderId);
     if (!order) throw new Error(`Order ${orderId} not found.`);
     if (order.status === "ready_for_pickup") return; // Idempotency
-    if (order.status !== "preparing") {
+    if (order.status !== "preparing" && order.status !== "reopened") {
       throw new Error(
         `Cannot transition from ${order.status} to ready_for_pickup.`,
       );

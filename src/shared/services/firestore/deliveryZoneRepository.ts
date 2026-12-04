@@ -1,7 +1,7 @@
 import { db } from "@/shared/lib/firebase";
 import { BaseRepository, createConverter } from "./BaseRepository";
 import type { DeliveryZone } from "@/shared/types";
-import type { QueryConstraint } from "firebase/firestore";
+import { doc, runTransaction, type QueryConstraint } from "firebase/firestore";
 
 import { MYSURU_CITY_PINCODES } from "@/shared/types/delivery.types";
 
@@ -33,6 +33,25 @@ class DeliveryZoneRepository extends BaseRepository<DeliveryZone> {
       // Fallback if collection is uninitialized or unseeded
     }
     return DEFAULT_DELIVERY_ZONES;
+  }
+
+  async createZoneIfAbsent(
+    data: Omit<DeliveryZone, "id">,
+    id: string,
+  ): Promise<string> {
+    const trimmedId = id.trim();
+    if (!trimmedId) {
+      throw new Error("Zone ID is required.");
+    }
+    const zoneRef = doc(this.collectionRef, trimmedId);
+    await runTransaction(db, async (txn) => {
+      const existingSnap = await txn.get(zoneRef);
+      if (existingSnap.exists()) {
+        throw new Error(`Zone ID "${trimmedId}" already exists.`);
+      }
+      txn.set(zoneRef, { ...data, id: trimmedId } as DeliveryZone);
+    });
+    return trimmedId;
   }
 }
 

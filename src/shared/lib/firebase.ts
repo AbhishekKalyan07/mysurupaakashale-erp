@@ -318,11 +318,42 @@ const isUsingMemoryCache =
   import.meta.env.MODE === "test" ||
   typeof globalThis.window === "undefined";
 
-let forceMemoryCacheFallback = false;
+const MEMORY_CACHE_FALLBACK_STORAGE_KEY = "mp_firestore_memory_fallback";
 
-function createFirestoreInstance(memoryOnly = false): Firestore {
+function readPersistedMemoryCacheFallback(): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(MEMORY_CACHE_FALLBACK_STORAGE_KEY) === "1";
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return false;
+}
+
+function writePersistedMemoryCacheFallback(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (enabled) {
+        localStorage.setItem(MEMORY_CACHE_FALLBACK_STORAGE_KEY, "1");
+      } else {
+        localStorage.removeItem(MEMORY_CACHE_FALLBACK_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+let forceMemoryCacheFallback = readPersistedMemoryCacheFallback();
+let replacementAppSequence = 0;
+
+function createFirestoreInstance(
+  memoryOnly = false,
+  targetApp: FirebaseApp = firebaseApp,
+): Firestore {
   return initializeFirestore(
-    firebaseApp,
+    targetApp,
     isUsingMemoryCache || forceMemoryCacheFallback || memoryOnly
       ? {
           // In emulator/E2E/Node/fallback mode:
@@ -345,9 +376,28 @@ function createFirestoreInstance(memoryOnly = false): Firestore {
   );
 }
 
+function createIsolatedReplacementFirestore(): Firestore {
+  replacementAppSequence += 1;
+  const replacementApp = initializeApp(
+    firebaseConfig,
+    `firestore-fallback-${replacementAppSequence}-${Date.now()}`,
+  );
+  return createFirestoreInstance(true, replacementApp);
+}
+
 export let db: Firestore = createFirestoreInstance();
 let persistenceClearInFlight: Promise<boolean> | null = null;
 const PERSISTENCE_CLEAR_TIMEOUT_MS = 3000;
+
+export function isFirestorePersistenceClearing(): boolean {
+  return persistenceClearInFlight !== null;
+}
+
+export async function waitForFirestoreReady(): Promise<void> {
+  if (persistenceClearInFlight) {
+    await persistenceClearInFlight;
+  }
+}
 
 function withPersistenceTimeout<T>(
   promise: Promise<T>,
@@ -386,7 +436,7 @@ function withPersistenceTimeout<T>(
  * re-attaching the un-wiped persistent cache.
  */
 export async function clearFirestorePersistence(): Promise<boolean> {
-  if (isUsingMemoryCache || forceMemoryCacheFallback || typeof indexedDB === "undefined") {
+  if (isUsingMemoryCache || typeof indexedDB === "undefined") {
     return false;
   }
   if (persistenceClearInFlight) {
@@ -403,37 +453,65 @@ export async function clearFirestorePersistence(): Promise<boolean> {
       );
     }
 
+    const terminatePromise = Promise.resolve().then(() => terminate(targetDb));
     const terminatedOk = await withPersistenceTimeout(
-      terminate(targetDb),
+      terminatePromise,
       PERSISTENCE_CLEAR_TIMEOUT_MS,
       "Firestore terminate",
     );
-    const clearedOk = terminatedOk
-      ? await withPersistenceTimeout(
-          clearIndexedDbPersistence(targetDb),
-          PERSISTENCE_CLEAR_TIMEOUT_MS,
-          "clearIndexedDbPersistence",
-        )
-      : false;
 
-    if (!terminatedOk || !clearedOk) {
+    if (!terminatedOk) {
+      // Termination timed out: targetDb may still terminate asynchronously later.
+      // Handle late termination separately without blocking the caller's deadline,
+      // persist memory-only fallback across reloads, never re-init on the unterminated
+      // default firebaseApp, and replace db via an isolated named app (plus safe reload).
       forceMemoryCacheFallback = true;
+      writePersistedMemoryCacheFallback(true);
+      void terminatePromise.catch((err) => {
+        console.warn("[firebase] Late Firestore termination failed:", err);
+      });
       try {
-        if (terminatedOk) {
-          db = createFirestoreInstance(true);
-        }
+        db = createIsolatedReplacementFirestore();
       } catch {
-        // Defer fallback instance creation if Firestore re-init throws
+        // Reload fallback below ensures clean memory-only boot
+      }
+      if (typeof window !== "undefined" && typeof window.location?.reload === "function") {
+        window.location.reload();
       }
       return false;
     }
 
-    try {
-      db = createFirestoreInstance();
-    } catch {
-      // Fallback if re-init is deferred until page reload
+    const clearedOk = await withPersistenceTimeout(
+      clearIndexedDbPersistence(targetDb),
+      PERSISTENCE_CLEAR_TIMEOUT_MS,
+      "clearIndexedDbPersistence",
+    );
+
+    const wipedDefaultAppStorage =
+      clearedOk && (!targetDb.app || targetDb.app === firebaseApp);
+
+    if (!clearedOk) {
+      forceMemoryCacheFallback = true;
+      writePersistedMemoryCacheFallback(true);
+      try {
+        db = createFirestoreInstance(true);
+      } catch {
+        db = createIsolatedReplacementFirestore();
+      }
+      return false;
     }
-    return true;
+
+    if (wipedDefaultAppStorage) {
+      forceMemoryCacheFallback = false;
+      writePersistedMemoryCacheFallback(false);
+    }
+
+    try {
+      db = createFirestoreInstance(!wipedDefaultAppStorage);
+    } catch {
+      db = createIsolatedReplacementFirestore();
+    }
+    return wipedDefaultAppStorage;
   })().finally(() => {
     persistenceClearInFlight = null;
   });

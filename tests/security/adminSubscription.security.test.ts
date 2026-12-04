@@ -1199,6 +1199,57 @@ withEmulator('🔐 Phase E3 — Admin-Assisted Subscription Security Rules', () 
     );
   });
 
+  it('ALLOW/DENY (R3.7): Unchanged latestPaymentId activates pending_payment subscription only when payment transitions from pending to verified (blocks replay)', async (ctx) => {
+    if (!env) return ctx.skip();
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'subscriptions', 'sub-unchanged-pending-pay'), makeValidSubscription('sub-unchanged-pending-pay', CUSTOMER_A_UID, {
+        status: 'pending_payment',
+        latestPaymentId: 'pay-same-id-pending',
+      }));
+      await setDoc(doc(db, 'payments', 'pay-same-id-pending'), {
+        id: 'pay-same-id-pending',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-unchanged-pending-pay',
+        amount: 1000,
+        status: 'pending',
+      });
+
+      await setDoc(doc(db, 'subscriptions', 'sub-renew-replay'), makeValidSubscription('sub-renew-replay', CUSTOMER_A_UID, {
+        status: 'pending_payment',
+        latestPaymentId: 'pay-old-verified',
+      }));
+      await setDoc(doc(db, 'payments', 'pay-old-verified'), {
+        id: 'pay-old-verified',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-renew-replay',
+        amount: 1000,
+        status: 'verified',
+      });
+    });
+
+    const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+
+    // Negative replay: sub-renew-replay already has latestPaymentId pointing to an already-verified payment -> DENY
+    await assertFails(
+      updateDoc(doc(adminDb, 'subscriptions', 'sub-renew-replay'), {
+        status: 'active',
+        latestPaymentId: 'pay-old-verified',
+        updatedAt: new Date(),
+      }),
+    );
+
+    // Positive: atomic batch verifies pending payment while activating subscription with unchanged latestPaymentId -> ALLOW
+    const batch = writeBatch(adminDb);
+    batch.update(doc(adminDb, 'payments', 'pay-same-id-pending'), { status: 'verified' });
+    batch.update(doc(adminDb, 'subscriptions', 'sub-unchanged-pending-pay'), {
+      status: 'active',
+      latestPaymentId: 'pay-same-id-pending',
+      updatedAt: new Date(),
+    });
+    await assertSucceeds(batch.commit());
+  });
+
   it('DENY: Paid activation fails if payment is not verified', async (ctx) => {
     if (!env) return ctx.skip();
     await env.withSecurityRulesDisabled(async (context) => {

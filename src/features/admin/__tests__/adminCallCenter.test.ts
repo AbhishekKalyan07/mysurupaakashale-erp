@@ -83,7 +83,7 @@ vi.mock("firebase/firestore", () => ({
           inMemoryOrders.set(ref.id, { id: ref.id, ...data });
         }),
       };
-      await cb(txn);
+      return await cb(txn);
     });
     txnQueue = run.catch(() => {});
     return run;

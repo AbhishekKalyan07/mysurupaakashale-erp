@@ -106,6 +106,16 @@ class BillingService {
           }
         }
       }
+      try {
+        await this.reconcileCancelledOrdersForIssuedInvoices({
+          actorUid: "system",
+        });
+      } catch (reconcileErr) {
+        console.warn(
+          "[BillingService] Cancelled-order invoice reconciliation warning:",
+          reconcileErr,
+        );
+      }
     } catch (err) {
       console.error(
         "[BillingService] Failed to list subscriptions for billing:",
@@ -315,9 +325,7 @@ class BillingService {
         o.date <= effectiveEndDate,
     );
 
-    // Pre-check any separate add-on invoices so mid-cycle add-ons billed on inv_addon_*
-    // are never double-billed at cycle end unless their separate invoice was voided/cancelled.
-    const separateInvoiceValidMap = new Map<string, boolean>();
+    // Collect distinct separate add-on invoice IDs to verify transactionally inside runTransaction()
     const separateAddonInvoiceIds = Array.from(
       new Set(
         billableOrders
@@ -325,119 +333,25 @@ class BillingService {
           .map((o) => o.invoiceId as string),
       ),
     );
-    await Promise.all(
-      separateAddonInvoiceIds.map(async (sepInvId) => {
-        const sepSnap = await getDoc(doc(db, "invoices", sepInvId));
-        if (sepSnap?.exists?.()) {
-          const sepData = sepSnap.data() as any;
-          const isValid =
-            sepData?.status !== "void" && sepData?.status !== "cancelled";
-          separateInvoiceValidMap.set(sepInvId, isValid);
-        } else {
-          separateInvoiceValidMap.set(sepInvId, false);
-        }
-      }),
-    );
 
-    // Group by date
+    // Group by date for deterministic per-day aggregation inside transaction
     const ordersByDate = new Map<string, typeof billableOrders>();
     billableOrders.forEach((o) => {
       if (!ordersByDate.has(o.date)) ordersByDate.set(o.date, []);
       ordersByDate.get(o.date)!.push(o);
     });
 
-    let standardTotal = 0;
-    let addonTotal = 0;
-    const allAddonOrders: typeof billableOrders = [];
-
-    for (const [date, dailyOrders] of Array.from(ordersByDate.entries())) {
-      const standardOrders = dailyOrders.filter((o) => !o.isAddon);
-      const addonOrders = dailyOrders.filter((o) => o.isAddon);
-
-      // De-duplicate add-on orders by order.id and exclude add-ons already billed on a non-voided separate invoice
-      const seenAddonOrderIds = new Set<string>();
-      addonOrders.forEach((ao) => {
-        if (ao.id && seenAddonOrderIds.has(ao.id)) return;
-        if (ao.id) seenAddonOrderIds.add(ao.id);
-        if (ao.invoiceId && ao.invoiceId !== invoiceId && separateInvoiceValidMap.get(ao.invoiceId)) {
-          return;
-        }
-        addonTotal += ao.price || 0;
-        allAddonOrders.push(ao);
-      });
-
-      // Ensure unique meal types per date to prevent duplicate billing if delivery confirmation was retried
-      const seenMealsForDay = new Set<string>();
-      const uniqueStandardOrders = standardOrders.filter((o) => {
-        if (seenMealsForDay.has(o.mealType)) return false;
-        seenMealsForDay.add(o.mealType);
-        return true;
-      });
-
-      const meals = uniqueStandardOrders.map((o) => o.mealType);
-      let key = "";
-      if (
-        meals.includes("breakfast") &&
-        meals.includes("lunch") &&
-        meals.includes("dinner")
-      ) {
-        key = "breakfast_lunch_dinner";
-      } else if (meals.includes("breakfast") && meals.includes("lunch")) {
-        key = "breakfast_lunch";
-      } else if (meals.includes("lunch") && meals.includes("dinner")) {
-        key = "lunch_dinner";
-      } else if (meals.includes("breakfast") && meals.includes("dinner")) {
-        key = "breakfast_dinner";
-      } else if (meals.includes("breakfast")) {
-        key = "breakfast";
-      } else if (meals.includes("lunch")) {
-        key = "lunch";
-      } else if (meals.includes("dinner")) {
-        key = "dinner";
-      }
-
-      if (key) {
-        // Decompose daily meal quantities into uniform-quantity layers so equal quantities
-        // use the combined bundle rate and unequal quantities (e.g. lunch=2, dinner=1)
-        // bill each meal accurately regardless of order array ordering.
-        const remainingQtyByMeal: Record<"breakfast" | "lunch" | "dinner", number> = {
-          breakfast: 0,
-          lunch: 0,
-          dinner: 0,
-        };
-        for (const o of uniqueStandardOrders) {
-          const mt = o.mealType as "breakfast" | "lunch" | "dinner";
-          if (mt === "breakfast" || mt === "lunch" || mt === "dinner") {
-            remainingQtyByMeal[mt] =
-              typeof o.mealQuantity === "number" && o.mealQuantity > 0
-                ? o.mealQuantity
-                : (subscription.quantity ?? 1);
-          }
-        }
-        const canonicalMeals: Array<"breakfast" | "lunch" | "dinner"> = [
-          "breakfast",
-          "lunch",
-          "dinner",
-        ];
-        while (true) {
-          const activeMeals = canonicalMeals.filter((m) => remainingQtyByMeal[m] > 0);
-          if (activeMeals.length === 0) break;
-          const layerQty = Math.min(...activeMeals.map((m) => remainingQtyByMeal[m]));
-          const layerKey = activeMeals.join("_");
-          standardTotal += pricingService.calculateAggregatedAmount(
-            subscription,
-            layerKey,
-            layerQty,
-            date,
-          );
-          for (const m of activeMeals) {
-            remainingQtyByMeal[m] -= layerQty;
-          }
-        }
-      }
-    }
-
-    const totalAmount = standardTotal + addonTotal;
+    const preExcludedOrderIds = customerOrders
+      .filter(
+        (o) =>
+          o.id &&
+          o.subscriptionId === subscription.id &&
+          !o.isAddon &&
+          o.status !== "delivered" &&
+          o.date >= cycleStartDate &&
+          o.date <= effectiveEndDate,
+      )
+      .map((o) => o.id as string);
 
     // 1b. Calculate verified payments for the current billing cycle
     const payments = await paymentRepository.getByCustomerId(
@@ -483,14 +397,17 @@ class BillingService {
               p.paymentDate >= cycleStartDate &&
               p.paymentDate <= effectiveEndDate;
           } else if (p.billingMonth) {
-            isEligible =
-              p.billingMonth === cycleBillingMonth ||
-              p.billingMonth === effectiveEndDate.slice(0, 7);
+            isEligible = p.billingMonth === cycleBillingMonth;
           } else {
             isEligible = false;
           }
         } else if (p.billingMonth) {
-          isEligible = p.billingMonth === cycleBillingMonth;
+          const isPriorInSameMonth =
+            Boolean(p.paymentDate) &&
+            p.paymentDate! < cycleStartDate &&
+            p.paymentDate!.slice(0, 7) === cycleBillingMonth;
+          isEligible =
+            p.billingMonth === cycleBillingMonth && !isPriorInSameMonth;
         } else if (p.paymentDate) {
           isEligible =
             p.paymentDate >= cycleStartDate &&
@@ -563,12 +480,172 @@ class BillingService {
       const subRef = doc(db, "subscriptions", subscription.id);
       await txn.get(subRef);
 
+      // Verify unlinked payments transactionally so concurrent settlement stamps/excludes them atomically
+      const unlinkedPayments = verifiedUsagePayments.filter(
+        (p) => !p.invoiceId && p.id,
+      );
+      const attributedPayments = verifiedUsagePayments.filter((p) =>
+        Boolean(p.invoiceId),
+      );
+      const paymentRefsToStamp: ReturnType<typeof doc>[] = [];
+
+      if (unlinkedPayments.length > 0) {
+        const paySnaps = await Promise.all(
+          unlinkedPayments.map((p) => txn.get(doc(db, "payments", p.id))),
+        );
+        unlinkedPayments.forEach((p, idx) => {
+          const paySnap = paySnaps[idx];
+          if (paySnap?.exists?.()) {
+            const payData = paySnap.data() as any;
+            if (payData?.invoiceId && payData.invoiceId !== invoiceId) {
+              return;
+            }
+            if (payData?.status && payData.status !== "verified") {
+              return;
+            }
+            attributedPayments.push(p);
+            if (!payData?.invoiceId) {
+              paymentRefsToStamp.push(doc(db, "payments", p.id));
+            }
+          } else {
+            attributedPayments.push(p);
+          }
+        });
+      }
+
+      const txnPaymentsTotal =
+        attributedPayments.length === verifiedUsagePayments.length
+          ? paymentsTotal
+          : attributedPayments.reduce((sum, p) => sum + p.amount, 0);
+
+      // Read separate add-on invoices inside the transaction so concurrent status changes trigger retries
+      const separateInvoiceValidMap = new Map<string, boolean>();
+      if (separateAddonInvoiceIds.length > 0) {
+        const sepSnaps = await Promise.all(
+          separateAddonInvoiceIds.map((sepInvId) =>
+            txn.get(doc(db, "invoices", sepInvId)),
+          ),
+        );
+        separateAddonInvoiceIds.forEach((sepInvId, idx) => {
+          const sepSnap = sepSnaps[idx];
+          if (sepSnap?.exists?.()) {
+            const sepData = sepSnap.data() as any;
+            const isValid =
+              sepData?.status !== "void" && sepData?.status !== "cancelled";
+            separateInvoiceValidMap.set(sepInvId, isValid);
+          } else {
+            separateInvoiceValidMap.set(sepInvId, false);
+          }
+        });
+      }
+
+      let standardTotal = 0;
+      let addonTotal = 0;
+      const allAddonOrders: typeof billableOrders = [];
+
+      for (const [date, dailyOrders] of Array.from(ordersByDate.entries())) {
+        const standardOrders = dailyOrders.filter((o) => !o.isAddon);
+        const addonOrders = dailyOrders.filter((o) => o.isAddon);
+
+        // De-duplicate add-on orders by order.id and exclude add-ons already billed on a non-voided separate invoice
+        const seenAddonOrderIds = new Set<string>();
+        addonOrders.forEach((ao) => {
+          if (ao.id && seenAddonOrderIds.has(ao.id)) return;
+          if (ao.id) seenAddonOrderIds.add(ao.id);
+          if (
+            ao.invoiceId &&
+            ao.invoiceId !== invoiceId &&
+            separateInvoiceValidMap.get(ao.invoiceId)
+          ) {
+            return;
+          }
+          addonTotal += ao.price || 0;
+          allAddonOrders.push(ao);
+        });
+
+        // Ensure unique meal types per date to prevent duplicate billing if delivery confirmation was retried
+        const seenMealsForDay = new Set<string>();
+        const uniqueStandardOrders = standardOrders.filter((o) => {
+          if (seenMealsForDay.has(o.mealType)) return false;
+          seenMealsForDay.add(o.mealType);
+          return true;
+        });
+
+        const meals = uniqueStandardOrders.map((o) => o.mealType);
+        let key = "";
+        if (
+          meals.includes("breakfast") &&
+          meals.includes("lunch") &&
+          meals.includes("dinner")
+        ) {
+          key = "breakfast_lunch_dinner";
+        } else if (meals.includes("breakfast") && meals.includes("lunch")) {
+          key = "breakfast_lunch";
+        } else if (meals.includes("lunch") && meals.includes("dinner")) {
+          key = "lunch_dinner";
+        } else if (meals.includes("breakfast") && meals.includes("dinner")) {
+          key = "breakfast_dinner";
+        } else if (meals.includes("breakfast")) {
+          key = "breakfast";
+        } else if (meals.includes("lunch")) {
+          key = "lunch";
+        } else if (meals.includes("dinner")) {
+          key = "dinner";
+        }
+
+        if (key) {
+          const remainingQtyByMeal: Record<
+            "breakfast" | "lunch" | "dinner",
+            number
+          > = {
+            breakfast: 0,
+            lunch: 0,
+            dinner: 0,
+          };
+          for (const o of uniqueStandardOrders) {
+            const mt = o.mealType as "breakfast" | "lunch" | "dinner";
+            if (mt === "breakfast" || mt === "lunch" || mt === "dinner") {
+              remainingQtyByMeal[mt] =
+                typeof o.mealQuantity === "number" && o.mealQuantity > 0
+                  ? o.mealQuantity
+                  : (subscription.quantity ?? 1);
+            }
+          }
+          const canonicalMeals: Array<"breakfast" | "lunch" | "dinner"> = [
+            "breakfast",
+            "lunch",
+            "dinner",
+          ];
+          while (true) {
+            const activeMeals = canonicalMeals.filter(
+              (m) => remainingQtyByMeal[m] > 0,
+            );
+            if (activeMeals.length === 0) break;
+            const layerQty = Math.min(
+              ...activeMeals.map((m) => remainingQtyByMeal[m]),
+            );
+            const layerKey = activeMeals.join("_");
+            standardTotal += pricingService.calculateAggregatedAmount(
+              subscription,
+              layerKey,
+              layerQty,
+              date,
+            );
+            for (const m of activeMeals) {
+              remainingQtyByMeal[m] -= layerQty;
+            }
+          }
+        }
+      }
+
+      const totalAmount = standardTotal + addonTotal;
+
       // Consumption-Based Billing (Phase 6B & 6E - Option A):
       // Meal charges are billed strictly after delivery. Wallet credit is eliminated for meal billing.
       // Do not apply legacy wallet balances automatically, and do not generate cycle_credit or wallet credit.
       const grossCycleCharge = totalAmount;
       const invoiceTotalAmount = grossCycleCharge;
-      const invoiceCollectedAmount = paymentsTotal; // verified payments for this cycle
+      const invoiceCollectedAmount = txnPaymentsTotal; // verified payments for this cycle
       const invoicePaidAmount = Math.min(invoiceTotalAmount, invoiceCollectedAmount);
       const remainingDue = Math.max(0, invoiceTotalAmount - invoicePaidAmount);
       const remainingToRefund = Math.max(0, invoiceCollectedAmount - invoiceTotalAmount);
@@ -607,16 +684,26 @@ class BillingService {
         creditApplied: 0,
         depositHeld,
         remainingToRefund,
+        ...(preExcludedOrderIds.length > 0
+          ? { deductedOrderIds: preExcludedOrderIds }
+          : {}),
         currency: "INR",
         status: isSettled ? "paid" : "issued",
         billingPeriodStart: cycleStartDate,
         billingPeriodEnd: effectiveEndDate,
         dueDate: today, // due immediately on generation
         paidAt: isSettled ? (serverTimestamp() as unknown as Timestamp) : null,
-        paymentId: isSettled && verifiedUsagePayments.length > 0 ? verifiedUsagePayments[0].id : null,
+        paymentId: isSettled && attributedPayments.length > 0 ? attributedPayments[0].id : null,
         createdAt: serverTimestamp() as unknown as Timestamp,
         updatedAt: serverTimestamp() as unknown as Timestamp,
       });
+
+      for (const pRef of paymentRefsToStamp) {
+        txn.update(pRef, {
+          invoiceId,
+          updatedAt: serverTimestamp() as unknown as Timestamp,
+        });
+      }
 
       // Under Phase 6B, wallet credit is eliminated for meal billing:
       // No creditApplied or cycle_credit ledger entries are generated, and user creditBalance is untouched.
@@ -716,17 +803,208 @@ class BillingService {
    * 5. Fully paid invoices: Do NOT silently fabricate refunds or credit. Flag for explicit authorized decision.
    * 6. Security deposits: Unaffected.
    */
+  async reconcileCancelledOrdersForIssuedInvoices(options?: {
+    customerId?: string;
+    subscriptionId?: string;
+    invoiceId?: string;
+    actorUid?: string;
+  }): Promise<{
+    invoicesChecked: number;
+    invoicesAdjusted: number;
+    totalDeducted: number;
+  }> {
+    const actorUid = options?.actorUid || "system";
+    const { accountsRepository } = await import("../firestore/accountsRepository");
+
+    let candidateInvoices: import("@/shared/types").Invoice[] = [];
+    if (
+      options?.invoiceId &&
+      typeof accountsRepository.getInvoiceById === "function"
+    ) {
+      const inv = await accountsRepository.getInvoiceById(options.invoiceId);
+      if (inv) candidateInvoices = [inv];
+    } else if (
+      options?.customerId &&
+      typeof accountsRepository.getInvoicesByCustomerId === "function"
+    ) {
+      candidateInvoices = await accountsRepository.getInvoicesByCustomerId(
+        options.customerId,
+      );
+    } else if (typeof accountsRepository.getAllInvoices === "function") {
+      candidateInvoices = await accountsRepository.getAllInvoices();
+    }
+
+    if (!Array.isArray(candidateInvoices)) {
+      candidateInvoices = [];
+    }
+
+    const eligibleInvoices = candidateInvoices.filter((inv) => {
+      if (!inv || !inv.id) return false;
+      if (inv.id.startsWith("inv_addon_")) return false;
+      if (
+        inv.status !== "issued" &&
+        inv.status !== "overdue" &&
+        inv.status !== "paid"
+      ) {
+        return false;
+      }
+      if (options?.customerId && inv.customerId !== options.customerId) {
+        return false;
+      }
+      if (
+        options?.subscriptionId &&
+        inv.subscriptionId !== options.subscriptionId
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    let invoicesChecked = 0;
+    let invoicesAdjusted = 0;
+    let totalDeducted = 0;
+
+    const subCache = new Map<string, Subscription | null>();
+    const subOrdersCache = new Map<
+      string,
+      import("@/shared/types").Order[]
+    >();
+
+    for (const inv of eligibleInvoices) {
+      invoicesChecked++;
+
+      let sub: Subscription | null = null;
+      if (inv.subscriptionId) {
+        if (subCache.has(inv.subscriptionId)) {
+          sub = subCache.get(inv.subscriptionId) ?? null;
+        } else {
+          try {
+            sub =
+              typeof subscriptionRepository.getById === "function"
+                ? await subscriptionRepository.getById(inv.subscriptionId)
+                : null;
+          } catch {
+            sub = null;
+          }
+          subCache.set(inv.subscriptionId, sub);
+        }
+      }
+
+      const effectiveSub: Subscription =
+        sub ||
+        ({
+          id: inv.subscriptionId || "",
+          customerId: inv.customerId,
+          planTier: "regular",
+          quantity: 1,
+        } as Subscription);
+
+      let orders: import("@/shared/types").Order[] = [];
+      if (inv.subscriptionId) {
+        if (subOrdersCache.has(inv.subscriptionId)) {
+          orders = subOrdersCache.get(inv.subscriptionId)!;
+        } else {
+          if (typeof orderRepository.getBySubscriptionId === "function") {
+            try {
+              const subOrders = await orderRepository.getBySubscriptionId(
+                inv.subscriptionId,
+              );
+              if (Array.isArray(subOrders) && subOrders.length > 0) {
+                orders = subOrders;
+                subOrdersCache.set(inv.subscriptionId, orders);
+              }
+            } catch {
+              // Fall back to date-range query below
+            }
+          }
+        }
+      }
+
+      if (
+        orders.length === 0 &&
+        inv.customerId &&
+        inv.billingPeriodStart &&
+        inv.billingPeriodEnd &&
+        typeof orderRepository.getCustomerOrdersInRange === "function"
+      ) {
+        const rangeOrders = await orderRepository.getCustomerOrdersInRange(
+          inv.customerId,
+          inv.billingPeriodStart,
+          inv.billingPeriodEnd,
+        );
+        if (Array.isArray(rangeOrders)) {
+          orders = rangeOrders;
+        }
+      }
+
+      const deductedSet = new Set<string>(
+        (inv as any).deductedOrderIds || [],
+      );
+      const alreadyNegatedIds = new Set<string>(
+        (inv.lineItems || [])
+          .filter((li) => li.orderId && li.amount < 0)
+          .map((li) => li.orderId as string),
+      );
+
+      const cancelledOrdersForInvoice = (orders || []).filter((o) => {
+        if (!o || !o.id) return false;
+        if (o.isAddon) return false;
+        if (o.status !== "cancelled") return false;
+        if (
+          inv.subscriptionId &&
+          o.subscriptionId &&
+          o.subscriptionId !== inv.subscriptionId
+        ) {
+          return false;
+        }
+        if (o.customerId && o.customerId !== inv.customerId) return false;
+        if (deductedSet.has(o.id) || alreadyNegatedIds.has(o.id)) {
+          return false;
+        }
+        if (o.invoiceId) {
+          return o.invoiceId === inv.id;
+        }
+        return Boolean(
+          inv.billingPeriodStart &&
+            inv.billingPeriodEnd &&
+            o.date &&
+            o.date >= inv.billingPeriodStart &&
+            o.date <= inv.billingPeriodEnd,
+        );
+      });
+
+      if (cancelledOrdersForInvoice.length === 0) {
+        continue;
+      }
+
+      const adjRes = await this.adjustInvoiceForCancelledOrders(
+        cancelledOrdersForInvoice,
+        effectiveSub,
+        actorUid,
+        inv.id,
+      );
+      if (adjRes.adjusted) {
+        invoicesAdjusted++;
+        totalDeducted += adjRes.deductedAmount;
+      }
+    }
+
+    return { invoicesChecked, invoicesAdjusted, totalDeducted };
+  }
+
   async adjustInvoiceForCancelledOrders(
     orders: import("@/shared/types").Order[],
     subscription: Subscription,
     actorUid: string = "system",
+    targetInvoiceIdOverride?: string,
   ): Promise<{ adjusted: boolean; invoiceId?: string; deductedAmount: number; remainingToRefund?: number }> {
     if (!orders || orders.length === 0) {
       return { adjusted: false, deductedAmount: 0 };
     }
 
-    // 1. Locate relevant invoice: check order.invoiceId or open invoice for subscription
-    const invoiceIdFromOrders = orders.find((o) => o.invoiceId)?.invoiceId;
+    // 1. Locate relevant invoice: check explicit override, order.invoiceId, or open invoice for subscription
+    const invoiceIdFromOrders =
+      targetInvoiceIdOverride || orders.find((o) => o.invoiceId)?.invoiceId;
     let targetInvoice: import("@/shared/types").Invoice | null = null;
 
     if (invoiceIdFromOrders) {
@@ -736,7 +1014,7 @@ class BillingService {
       }
     }
 
-    if (!targetInvoice) {
+    if (!targetInvoice && !targetInvoiceIdOverride) {
       // Look for open / issued invoice for this subscription
       try {
         const { accountsRepository } = await import("../firestore/accountsRepository");
@@ -761,8 +1039,11 @@ class BillingService {
       return { adjusted: false, deductedAmount: 0 };
     }
 
-    // Do not modify void invoices
-    if (targetInvoice.status === "void") {
+    // Do not modify void or separate add-on invoices
+    if (
+      targetInvoice.status === "void" ||
+      targetInvoice.id?.startsWith("inv_addon_")
+    ) {
       return { adjusted: false, invoiceId: targetInvoice.id, deductedAmount: 0 };
     }
 

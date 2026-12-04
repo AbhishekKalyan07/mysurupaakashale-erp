@@ -11,6 +11,7 @@
  */
 import { describe, it, expect } from "vitest";
 import type { OrderStatus } from "@/shared/types";
+import { buildKitchenCustomerMap } from "../hooks/useProductionBoard";
 
 // ---------------------------------------------------------------------------
 // Replicate the production filter + sort logic from KitchenProductionTable.tsx
@@ -890,6 +891,36 @@ describe("Phase 4B — Kitchen Special Notes Filter & Packing List UX", () => {
       expect(lunchNotes[0].areaName).toBe("South Zone");
       expect(lunchNotes[0].orders).toHaveLength(1);
       expect(lunchNotes[0].orders[0].id).toBe("ord_3");
+    });
+  });
+
+  describe("buildKitchenCustomerMap (R4.20)", () => {
+    it("replaces an earlier formatted-ID fallback when a later order provides customerName", () => {
+      const map = buildKitchenCustomerMap([
+        {
+          customerId: "cust_abc_123",
+          customerName: "",
+          customerCode: "MP-101",
+        },
+        {
+          customerId: "cust_abc_123",
+          customerName: "Ananya Rao",
+          customerCode: "MP-101",
+        },
+        {
+          customerId: "cust_abc_123",
+          customerName: "Later Alias",
+          customerCode: "MP-101",
+        },
+        {
+          customerId: "cust_no_name_456",
+          customerName: undefined,
+          customerCode: "MP-202",
+        },
+      ]);
+
+      expect(map.get("cust_abc_123")).toBe("Ananya Rao");
+      expect(map.get("cust_no_name_456")).toBe("MP-202");
     });
   });
 });

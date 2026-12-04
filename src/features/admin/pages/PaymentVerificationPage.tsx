@@ -104,12 +104,11 @@ function ExportReceiptsModal({
 }) {
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  useScrollLock(isOpen);
-  useFocusTrap(modalRef, isOpen, { onEscape: onClose });
-
   const [exportType, setExportType] = useState<"today" | "specific_date" | "last_30" | "last_90">("today");
   const [selectedDate, setSelectedDate] = useState(getTodayInTimezone());
   const [isExporting, setIsExporting] = useState(false);
+  useScrollLock(isOpen);
+  useFocusTrap(modalRef, isOpen, { onEscape: isExporting ? undefined : onClose });
 
   if (!isOpen) return null;
 

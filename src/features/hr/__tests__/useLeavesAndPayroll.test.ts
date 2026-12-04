@@ -52,6 +52,7 @@ vi.mock("@/shared/services/firestore/payrollRepository", () => ({
   payrollRepository: {
     getPayrollByMonth: vi.fn(),
     create: vi.fn().mockResolvedValue(undefined),
+    createIfAbsent: vi.fn().mockResolvedValue("2026-10_staff-1"),
   },
   salaryProfileRepository: {},
   salaryAdvanceRepository: {},
@@ -146,6 +147,86 @@ describe("HR Remediations: useLeaves & usePayroll", () => {
       }),
     ).rejects.toThrow("Payroll has already been generated");
     expect(payrollRepository.create).not.toHaveBeenCalled();
+    expect(payrollRepository.createIfAbsent).not.toHaveBeenCalled();
+  });
+
+  it("useGeneratePayroll delegates to atomic payrollRepository.createIfAbsent and real createIfAbsent rejects concurrent duplicate", async () => {
+    vi.mocked(payrollRepository.getPayrollByMonth).mockResolvedValue([]);
+    vi.mocked(payrollRepository.createIfAbsent).mockResolvedValue("2026-10_staff-1");
+
+    const genMutation = useGeneratePayroll();
+    const createdId = await genMutation.mutateAsync({
+      staffId: "staff-1",
+      staffName: "Ravi",
+      month: "2026-10",
+      basicSalary: 15000,
+      workingDays: 22,
+      presentDays: 22,
+      overtimeHours: 0,
+      overtimeRate: 100,
+      bonus: 0,
+      deductions: 0,
+      deductionReason: "",
+      grossSalary: 15000,
+      netSalary: 15000,
+    });
+
+    expect(createdId).toBe("2026-10_staff-1");
+    expect(payrollRepository.createIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        staffId: "staff-1",
+        month: "2026-10",
+        status: "draft",
+      }),
+    );
+
+    // Verify real PayrollRepository.createIfAbsent atomic uniqueness via runTransaction
+    const actualMod = await vi.importActual<
+      typeof import("@/shared/services/firestore/payrollRepository")
+    >("@/shared/services/firestore/payrollRepository");
+
+    const committedIds = new Set<string>();
+    const txnSet = vi.fn((ref: any) => {
+      committedIds.add(ref.id);
+    });
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb: any) => {
+      const txn = {
+        get: vi.fn(async (ref: any) => ({
+          exists: () => committedIds.has(ref.id),
+        })),
+        set: txnSet,
+      };
+      return cb(txn);
+    });
+
+    const basePayload = {
+      staffId: "staff-1",
+      staffName: "Ravi",
+      month: "2026-10",
+      basicSalary: 15000,
+      workingDays: 22,
+      presentDays: 22,
+      overtimeHours: 0,
+      overtimeRate: 100,
+      bonus: 0,
+      deductions: 0,
+      deductionReason: "",
+      grossSalary: 15000,
+      netSalary: 15000,
+      status: "draft" as const,
+      paymentDate: null,
+      createdAt: "TS" as any,
+      updatedAt: "TS" as any,
+    };
+
+    const [first, second] = await Promise.allSettled([
+      actualMod.payrollRepository.createIfAbsent(basePayload),
+      actualMod.payrollRepository.createIfAbsent(basePayload),
+    ]);
+
+    expect(first.status).toBe("fulfilled");
+    expect(second.status).toBe("rejected");
+    expect(txnSet).toHaveBeenCalledTimes(1);
   });
 
   it("usePaySalary recomputes advanceDeduction authoritatively from pending advanceDocs inside transaction", async () => {
@@ -206,6 +287,70 @@ describe("HR Remediations: useLeaves & usePayroll", () => {
       expect.objectContaining({
         advanceDeduction: 3500,
         suggestedPayable: 16500,
+      }),
+    );
+  });
+
+  it("usePaySalary deduplicates duplicate advance IDs before reading, summing, and updating (R4.18)", async () => {
+    const txnGet = vi.fn(
+      async (
+        ref: any,
+      ): Promise<{
+        exists: () => boolean;
+        id?: string;
+        data?: () => Record<string, any>;
+      }> => {
+      if (ref.path === "payroll/pay-1") {
+        return {
+          exists: () => true,
+          data: () => ({
+            id: "pay-1",
+            staffId: "staff-1",
+            month: "2026-10",
+            status: "approved",
+            netSalary: 20000,
+          }),
+        };
+      }
+      if (ref.path === "salaryAdvances/adv-1") {
+        return {
+          exists: () => true,
+          id: "adv-1",
+          data: () => ({
+            staffId: "staff-1",
+            status: "pending",
+            payrollMonth: "2026-10",
+            amount: 3500,
+          }),
+        };
+      }
+      return { exists: () => false };
+    });
+    const txnUpdate = vi.fn();
+
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb: any) => {
+      await cb({ get: txnGet, update: txnUpdate });
+    });
+
+    const payMutation = usePaySalary();
+    await payMutation.mutateAsync({
+      payrollId: "pay-1",
+      amountPaid: 16500,
+      advanceDeduction: 7000,
+      otherAdjustments: 0,
+      advancesToDeduct: ["adv-1", "adv-1", ""],
+    });
+
+    // Only 1 payroll get + 1 unique advance get
+    expect(txnGet).toHaveBeenCalledTimes(2);
+    // Payroll update + 1 advance update (not 2)
+    expect(txnUpdate).toHaveBeenCalledTimes(2);
+    expect(txnUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "pay-1" }),
+      expect.objectContaining({
+        advanceDeduction: 3500,
+        suggestedPayable: 16500,
+        advancesDeducted: ["adv-1"],
       }),
     );
   });

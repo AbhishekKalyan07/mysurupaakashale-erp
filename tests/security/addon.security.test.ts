@@ -280,6 +280,7 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
             amount: addon.unitPrice,
             addonId: addon.id,
             mealType: meal,
+            orderId: `ord_sub-active_${FUTURE_DATE}_${meal}_addon_${addon.id}_valid`,
           },
         ],
         subtotal: addon.unitPrice,
@@ -765,5 +766,218 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
         updatedAt: new Date(),
       })
     );
+  });
+
+  it('DENY (R3.6): Customer cannot create add-on order with missing/mismatched lineItem or standalone invoice', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+
+    // 1. Add-on order + invoice where invoice lineItem omits orderId
+    const batchNoOrderId = writeBatch(db);
+    batchNoOrderId.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_no_line_ord`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_no_line_ord`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_paneer',
+      addonName: 'Paneer Add-on',
+      addonQuantity: 1,
+      addonUnitPrice: 40,
+      price: 40,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv_addon_no_line_ord',
+      createdAt: new Date(),
+    });
+    batchNoOrderId.set(doc(db, 'invoices', 'inv_addon_no_line_ord'), {
+      id: 'inv_addon_no_line_ord',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      lineItems: [{ description: 'Paneer', amount: 40 }], // Missing orderId!
+      subtotal: 40,
+      totalAmount: 40,
+      currency: 'INR',
+      status: 'issued',
+      createdAt: new Date(),
+    });
+    await assertFails(batchNoOrderId.commit());
+
+    // 2. Standalone customer invoice without atomic add-on order creation
+    await assertFails(
+      setDoc(doc(db, 'invoices', 'inv_standalone_no_order'), {
+        id: 'inv_standalone_no_order',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        lineItems: [{ description: 'Paneer', amount: 40, orderId: 'nonexistent-order-id' }],
+        subtotal: 40,
+        totalAmount: 40,
+        currency: 'INR',
+        status: 'issued',
+        createdAt: new Date(),
+      }),
+    );
+  });
+
+  it('ALLOW/DENY (R3.2): Customer add-on invoice update enforces ordered prefix equality on empty and non-empty lineItems', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
+      await setDoc(doc(adminDb, 'invoices', 'inv-prefix-empty'), {
+        id: 'inv-prefix-empty',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        lineItems: [],
+        subtotal: 0,
+        totalAmount: 0,
+        currency: 'INR',
+        status: 'issued',
+      });
+      await setDoc(doc(adminDb, 'invoices', 'inv-prefix-dupes'), {
+        id: 'inv-prefix-dupes',
+        customerId: CUSTOMER_UID,
+        subscriptionId: 'sub-active',
+        lineItems: [
+          { orderId: 'ord-1', amount: 40 },
+          { orderId: 'ord-1', amount: 40 },
+          { orderId: 'ord-2', amount: 20 },
+        ],
+        subtotal: 100,
+        totalAmount: 100,
+        currency: 'INR',
+        status: 'issued',
+      });
+    });
+
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+
+    // 1. Empty prev.lineItems -> ALLOW appending 1 matching add-on line item
+    const emptyBatch = writeBatch(db);
+    emptyBatch.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_empty_prefix`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_empty_prefix`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_paneer',
+      addonName: 'Paneer Add-on',
+      addonQuantity: 1,
+      addonUnitPrice: 40,
+      price: 40,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv-prefix-empty',
+      createdAt: new Date(),
+    });
+    emptyBatch.update(doc(db, 'invoices', 'inv-prefix-empty'), {
+      lineItems: [
+        { orderId: `ord_sub-active_${FUTURE_DATE}_lunch_addon_empty_prefix`, amount: 40 },
+      ],
+      subtotal: 40,
+      totalAmount: 40,
+      updatedAt: new Date(),
+    });
+    await assertSucceeds(emptyBatch.commit());
+
+    // 2. Non-empty prev.lineItems with reordered prefix -> DENY
+    const reorderBatch = writeBatch(db);
+    reorderBatch.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_reorder`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_reorder`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_curd',
+      addonName: 'Curd',
+      addonQuantity: 1,
+      addonUnitPrice: 20,
+      price: 20,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv-prefix-dupes',
+      createdAt: new Date(),
+    });
+    reorderBatch.update(doc(db, 'invoices', 'inv-prefix-dupes'), {
+      lineItems: [
+        { orderId: 'ord-2', amount: 20 },
+        { orderId: 'ord-1', amount: 40 },
+        { orderId: 'ord-1', amount: 40 },
+        { orderId: `ord_sub-active_${FUTURE_DATE}_lunch_addon_reorder`, amount: 20 },
+      ],
+      subtotal: 120,
+      totalAmount: 120,
+      updatedAt: new Date(),
+    });
+    await assertFails(reorderBatch.commit());
+
+    // 3. Non-empty prev.lineItems dropping duplicate count (replacing [ord-1, ord-1, ord-2] with [ord-1, ord-2, ord-2]) -> DENY
+    const dropDupeBatch = writeBatch(db);
+    dropDupeBatch.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_dropdupe`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_dropdupe`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_curd',
+      addonName: 'Curd',
+      addonQuantity: 1,
+      addonUnitPrice: 20,
+      price: 20,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv-prefix-dupes',
+      createdAt: new Date(),
+    });
+    dropDupeBatch.update(doc(db, 'invoices', 'inv-prefix-dupes'), {
+      lineItems: [
+        { orderId: 'ord-1', amount: 40 },
+        { orderId: 'ord-2', amount: 20 },
+        { orderId: 'ord-2', amount: 20 },
+        { orderId: `ord_sub-active_${FUTURE_DATE}_lunch_addon_dropdupe`, amount: 20 },
+      ],
+      subtotal: 120,
+      totalAmount: 120,
+      updatedAt: new Date(),
+    });
+    await assertFails(dropDupeBatch.commit());
+
+    // 4. Non-empty prev.lineItems preserving exact ordered prefix -> ALLOW
+    const validAppendBatch = writeBatch(db);
+    validAppendBatch.set(doc(db, 'orders', `ord_sub-active_${FUTURE_DATE}_lunch_addon_valid_append`), {
+      id: `ord_sub-active_${FUTURE_DATE}_lunch_addon_valid_append`,
+      source: 'subscription',
+      customerId: CUSTOMER_UID,
+      subscriptionId: 'sub-active',
+      date: FUTURE_DATE,
+      mealType: 'lunch',
+      isAddon: true,
+      addonId: 'addon_curd',
+      addonName: 'Curd',
+      addonQuantity: 1,
+      addonUnitPrice: 20,
+      price: 20,
+      currency: 'INR',
+      status: 'scheduled',
+      invoiceId: 'inv-prefix-dupes',
+      createdAt: new Date(),
+    });
+    validAppendBatch.update(doc(db, 'invoices', 'inv-prefix-dupes'), {
+      lineItems: [
+        { orderId: 'ord-1', amount: 40 },
+        { orderId: 'ord-1', amount: 40 },
+        { orderId: 'ord-2', amount: 20 },
+        { orderId: `ord_sub-active_${FUTURE_DATE}_lunch_addon_valid_append`, amount: 20 },
+      ],
+      subtotal: 120,
+      totalAmount: 120,
+      updatedAt: new Date(),
+    });
+    await assertSucceeds(validAppendBatch.commit());
   });
 });

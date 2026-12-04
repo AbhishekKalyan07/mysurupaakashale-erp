@@ -44,7 +44,7 @@ function isSensitiveKey(key: string): boolean {
 
 function sanitizeValue(value: any, seen: WeakSet<object>): any {
   if (value === null || typeof value !== "object") return value;
-  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
   if (seen.has(value)) return "[Circular]";
   seen.add(value);
 

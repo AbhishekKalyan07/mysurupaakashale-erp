@@ -21,6 +21,7 @@ vi.mock("@/shared/services/firestore/userRepository", () => ({
   userRepository: {
     subscribeToDoc: vi.fn(),
     generateNextDisplayId: vi.fn().mockResolvedValue("MP-A001"),
+    assignMissingCustomerDisplayId: vi.fn().mockResolvedValue("MP-001"),
     update: vi.fn().mockResolvedValue(undefined),
   },
 }));
@@ -29,6 +30,7 @@ vi.mock("../../services/authService", () => ({
   signOutUser: vi.fn(() => Promise.resolve()),
   handleGoogleRedirectResult: vi.fn(() => Promise.resolve()),
   isAuthTransactionPending: vi.fn(() => false),
+  getPendingAuthTransactionIds: vi.fn(() => []),
   subscribeAuthTransaction: vi.fn(() => vi.fn()),
 }));
 
@@ -181,7 +183,7 @@ describe("AuthContext - Strict Firestore Resolution", () => {
     expect(getStatus()).toBe("loading");
   });
 
-  it("6. handles firestore subscription error", () => {
+  it("6. handles firestore subscription error", async () => {
     let firestoreErrorCallback: any;
     (userRepository.subscribeToDoc as any).mockImplementation(
       (_uid: string, cb: any, errCb: any) => {
@@ -197,12 +199,15 @@ describe("AuthContext - Strict Firestore Resolution", () => {
       authStateCallback({ uid: "user123" });
     });
 
-    act(() => {
+    await act(async () => {
       if (firestoreErrorCallback)
         firestoreErrorCallback(new Error("test error"));
     });
 
     expect(getStatus()).toBe("unauthenticated");
+    expect(getError()).toBe("Could not load your profile.");
+    const { signOutUser } = await import("../../services/authService");
+    expect(signOutUser).toHaveBeenCalledTimes(1);
   });
 
   it("7. handles timeout for profile load", async () => {
@@ -488,5 +493,137 @@ describe("AuthContext - Strict Firestore Resolution", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("19. uses atomic assignMissingCustomerDisplayId instead of generateNextDisplayId + update on profile repair (R3.8)", () => {
+    renderComponent();
+
+    act(() => {
+      authStateCallback({ uid: "cust-repair" });
+    });
+
+    act(() => {
+      firestoreCallback({
+        id: "cust-repair",
+        role: "customer",
+        fullName: "Repair Customer",
+        isActive: true,
+      });
+    });
+
+    expect(userRepository.assignMissingCustomerDisplayId).toHaveBeenCalledWith(
+      "cust-repair",
+    );
+    expect(userRepository.generateNextDisplayId).not.toHaveBeenCalled();
+    expect(userRepository.update).not.toHaveBeenCalled();
+  });
+
+  it("20. gates setFirebaseUser and profile subscription on clearFirestorePersistence for UID switches and post-signout logins (R4.7)", async () => {
+    const { clearFirestorePersistence } = await import("@/shared/lib/firebase");
+    let resolveCleanup!: (value: boolean) => void;
+    vi.mocked(clearFirestorePersistence).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCleanup = resolve;
+        }),
+    );
+
+    renderComponent();
+
+    // Sign in user-a
+    act(() => {
+      authStateCallback({ uid: "user-a" });
+    });
+    act(() => {
+      firestoreCallback({ id: "user-a", role: "customer", displayId: "MP-001", isActive: true });
+    });
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(1);
+
+    // Direct UID switch to user-b must NOT subscribe to user-b until cleanup resolves
+    act(() => {
+      authStateCallback({ uid: "user-b" });
+    });
+    expect(getStatus()).toBe("loading");
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveCleanup(false);
+    });
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(2);
+    expect(userRepository.subscribeToDoc).toHaveBeenLastCalledWith(
+      "user-b",
+      expect.any(Function),
+      expect.any(Function),
+    );
+
+    // Sign out user-b while cleanup is in flight, then sign in user-c before cleanup completes
+    vi.mocked(clearFirestorePersistence).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCleanup = resolve;
+        }),
+    );
+    act(() => {
+      authStateCallback(null);
+    });
+    act(() => {
+      authStateCallback({ uid: "user-c" });
+    });
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolveCleanup(false);
+    });
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(3);
+    expect(userRepository.subscribeToDoc).toHaveBeenLastCalledWith(
+      "user-c",
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
+  it("21. releases deferred email signup immediately when email tx settles despite unrelated pending Google tx (R4.10)", async () => {
+    const authSvc = await import("../../services/authService");
+    let txListener: (() => void) | null = null;
+    let activeIds: Array<{ id: number; kind: "email" | "google" }> = [
+      { id: 1, kind: "google" },
+      { id: 2, kind: "email" },
+    ];
+    vi.mocked((authSvc as any).getPendingAuthTransactionIds).mockImplementation(
+      (kind?: string) =>
+        activeIds.filter((t) => !kind || t.kind === kind).map((t) => t.id),
+    );
+    vi.mocked(authSvc.isAuthTransactionPending).mockImplementation(
+      () => activeIds.length > 0,
+    );
+    vi.mocked(authSvc.subscribeAuthTransaction).mockImplementation((cb: any) => {
+      txListener = cb;
+      return vi.fn();
+    });
+
+    renderComponent();
+
+    act(() => {
+      authStateCallback({
+        uid: "email-user-1",
+        providerData: [{ providerId: "password" }],
+      });
+    });
+
+    // Deferred while email tx #2 is pending
+    expect(userRepository.subscribeToDoc).not.toHaveBeenCalled();
+
+    // Settle only email tx #2, leaving google tx #1 pending
+    activeIds = [{ id: 1, kind: "google" }];
+    act(() => {
+      txListener?.();
+    });
+
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledTimes(1);
+    expect(userRepository.subscribeToDoc).toHaveBeenCalledWith(
+      "email-user-1",
+      expect.any(Function),
+      expect.any(Function),
+    );
   });
 });

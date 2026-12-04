@@ -2,6 +2,7 @@ import { failureQueueRepository, type FailureQueueRecord } from "@/shared/servic
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
 import { orderRepository } from "@/shared/services/firestore/orderRepository";
 import { orderService } from "@/shared/services/business/orderService";
+import { billingService } from "@/shared/services/business/billingService";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 import { where } from "firebase/firestore";
 import type { MealType } from "@/shared/types";
@@ -48,6 +49,48 @@ export class FailureQueueService {
 
     await failureQueueRepository.recordRetry(failureId);
 
+    if (
+      record.mealType === "invoice_adjustment" ||
+      record.mealType === "billing"
+    ) {
+      const reconciliation =
+        await billingService.reconcileCancelledOrdersForIssuedInvoices({
+          customerId: record.customerId,
+          subscriptionId: record.subscriptionId ?? undefined,
+          actorUid: actor.uid,
+        });
+
+      await failureQueueRepository.updateStatus(
+        failureId,
+        "resolved",
+        actor.uid,
+      );
+
+      await auditRepository.logAction(
+        "failure_queue_resolved",
+        actor.uid,
+        actor.role,
+        actor.name || "Admin",
+        failureId,
+        "failureQueue",
+        {
+          action: "retry_billing_reconciliation",
+          date: record.date,
+          mealType: record.mealType,
+          subscriptionId: record.subscriptionId,
+          customerId: record.customerId,
+          invoicesChecked: reconciliation.invoicesChecked,
+          invoicesAdjusted: reconciliation.invoicesAdjusted,
+          totalDeducted: reconciliation.totalDeducted,
+        },
+      );
+
+      return {
+        success: true,
+        message: `Successfully reconciled ${reconciliation.invoicesAdjusted} invoice(s) for ${record.mealType} incident ${failureId}.`,
+      };
+    }
+
     if (record.subscriptionId && record.mealType && record.date) {
       const sub = await subscriptionRepository.getById(record.subscriptionId);
       if (!sub) {
@@ -63,10 +106,12 @@ export class FailureQueueService {
       if (!generatedCount || generatedCount <= 0) {
         const expectedOrderId = `ord_${record.subscriptionId}_${record.date}_${record.mealType}`;
         const existingById = await orderRepository.getById(expectedOrderId);
-        let hasActiveOrder =
+        let hasActiveOrder = Boolean(
           existingById &&
-          existingById.status !== "cancelled" &&
-          existingById.status !== "skipped";
+            !existingById.isAddon &&
+            existingById.status !== "cancelled" &&
+            existingById.status !== "skipped",
+        );
 
         if (!hasActiveOrder) {
           const matchingOrders = await orderRepository.list(
@@ -75,7 +120,10 @@ export class FailureQueueService {
             where("mealType", "==", record.mealType),
           );
           hasActiveOrder = matchingOrders.some(
-            (o) => o.status !== "cancelled" && o.status !== "skipped",
+            (o) =>
+              !o.isAddon &&
+              o.status !== "cancelled" &&
+              o.status !== "skipped",
           );
         }
 

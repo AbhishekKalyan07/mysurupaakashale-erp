@@ -17,33 +17,66 @@ import { userRepository } from "@/shared/services/firestore/userRepository";
 import { doc, updateDoc, arrayRemove } from "firebase/firestore";
 import { db, auth } from "@/shared/lib/firebase";
 
-let pendingAuthTransactions = 0;
-const authTransactionListeners = new Set<() => void>();
+export type AuthTransactionKind = "email" | "google";
 
-export function isAuthTransactionPending(): boolean {
-  return pendingAuthTransactions > 0;
+let nextAuthTransactionId = 1;
+const activeAuthTransactions = new Map<number, AuthTransactionKind>();
+const authTransactionListeners = new Set<(settledId?: number) => void>();
+
+export function isAuthTransactionPending(kind?: AuthTransactionKind): boolean {
+  if (!kind) {
+    return activeAuthTransactions.size > 0;
+  }
+  for (const txKind of activeAuthTransactions.values()) {
+    if (txKind === kind) return true;
+  }
+  return false;
 }
 
-export function subscribeAuthTransaction(listener: () => void): () => void {
+export function getPendingAuthTransactionIds(
+  kind?: AuthTransactionKind,
+): number[] {
+  const ids: number[] = [];
+  for (const [id, txKind] of activeAuthTransactions.entries()) {
+    if (!kind || txKind === kind) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+export function subscribeAuthTransaction(
+  listener: (settledId?: number) => void,
+): () => void {
   authTransactionListeners.add(listener);
   return () => {
     authTransactionListeners.delete(listener);
   };
 }
 
-async function runAuthTransaction<T>(fn: () => Promise<T>): Promise<T> {
-  pendingAuthTransactions += 1;
+async function runAuthTransaction<T>(
+  kind: AuthTransactionKind,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const txId = nextAuthTransactionId++;
+  activeAuthTransactions.set(txId, kind);
   try {
+    try {
+      const firebaseMod = await import("@/shared/lib/firebase");
+      if (typeof firebaseMod.waitForFirestoreReady === "function") {
+        await firebaseMod.waitForFirestoreReady();
+      }
+    } catch {
+      // Proceed if firebase module mock does not expose waitForFirestoreReady
+    }
     return await fn();
   } finally {
-    pendingAuthTransactions = Math.max(0, pendingAuthTransactions - 1);
-    if (pendingAuthTransactions === 0) {
-      authTransactionListeners.forEach((listener) => {
-        try {
-          listener();
-        } catch {}
-      });
-    }
+    activeAuthTransactions.delete(txId);
+    authTransactionListeners.forEach((listener) => {
+      try {
+        listener(txId);
+      } catch {}
+    });
   }
 }
 
@@ -99,21 +132,36 @@ export async function signIn(
 ): Promise<UserCredential> {
   return signInWithEmailAndPassword(auth, email, password);
 }
+function isIOSOrIPadOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/iphone|ipad|ipod/i.test(ua)) return true;
+  // iPadOS 13+ desktop mode reports Macintosh with multi-touch points.
+  if (/macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return true;
+  return false;
+}
+
+function shouldUseGoogleRedirect(): boolean {
+  if (typeof window === "undefined") return false;
+  const isStandaloneMatchMedia =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(display-mode: standalone)").matches;
+  const isIOSStandalone = Boolean(
+    (window.navigator as { standalone?: boolean } | undefined)?.standalone,
+  );
+  return isStandaloneMatchMedia || isIOSStandalone || isIOSOrIPadOS();
+}
+
 export async function signInWithGoogle(): Promise<UserCredential | void> {
-  return runAuthTransaction(async () => {
+  return runAuthTransaction("google", async () => {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters?.({ prompt: "select_account" });
 
-    // Standalone installed PWAs on iOS can drop popup references, so redirect is safer there.
-    // On regular mobile and desktop browsers, signInWithPopup avoids the third-party cookie
-    // and storage partitioning restrictions that cause signInWithRedirect to drop credentials
-    // when using a custom hosting domain (e.g. app.mysurupaakashale.in).
-    const isPWA =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(display-mode: standalone)").matches;
-
-    if (isPWA) {
+    // Standalone PWAs (including iOS navigator.standalone) and iOS/iPadOS WebKit browsers
+    // drop popup window references or block async post-await window.open(), causing
+    // signInWithPopup to stall or fail. Same-origin authDomain in firebase.ts enables
+    // first-party redirect cookies so signInWithRedirect + getRedirectResult() succeeds.
+    if (shouldUseGoogleRedirect()) {
       await signInWithRedirect(auth, provider);
       return;
     }
@@ -196,7 +244,7 @@ async function finishGoogleLogin(user: import("firebase/auth").User) {
  * Returns the resolved UserCredential if a redirect was completed, or null otherwise.
  */
 export async function handleGoogleRedirectResult(): Promise<UserCredential | null> {
-  return runAuthTransaction(async () => {
+  return runAuthTransaction("google", async () => {
     const credential = await getRedirectResult(auth);
     if (credential?.user) {
       await finishGoogleLogin(credential.user);
@@ -220,7 +268,7 @@ export async function signUpCustomer(
   fullName: string,
   phone: string,
 ): Promise<UserCredential> {
-  return runAuthTransaction(async () => {
+  return runAuthTransaction("email", async () => {
     const credential = await createUserWithEmailAndPassword(
       auth,
       email,
@@ -337,7 +385,7 @@ export async function resetPassword(email: string): Promise<void> {
 }
 
 export async function authenticateWithGoogleForSignup() {
-  return runAuthTransaction(async () => {
+  return runAuthTransaction("google", async () => {
     const { GoogleAuthProvider, signInWithPopup } = await import("firebase/auth");
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters?.({ prompt: "select_account" });
@@ -352,7 +400,7 @@ export async function signUpWithGoogle(
   phone: string,
   password: string,
 ): Promise<void> {
-  return runAuthTransaction(async () => {
+  return runAuthTransaction("google", async () => {
     try {
       const { EmailAuthProvider, linkWithCredential } =
         await import("firebase/auth");

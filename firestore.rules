@@ -702,8 +702,17 @@ service cloud.firestore {
                (!('mealPreferences' in changed) || isValidCustomerMealPrefsUpdate(prev.mealPreferences, d.mealPreferences, /databases/$(database)/documents/mealPlans/$(prev.planId)));
       }
 
+      function isExistingPaymentNotVerified(paymentId) {
+        let pPath = /databases/$(database)/documents/payments/$(paymentId);
+        return exists(pPath) &&
+               get(pPath).data.get('status', null) != 'verified';
+      }
+
       function isValidAdminSubscriptionUpdate(changed) {
-        return ('latestPaymentId' in changed && isPaymentVerifiedAdminUpdate(changed)) ||
+        let payId = request.resource.data.get('latestPaymentId', null);
+        return (('latestPaymentId' in changed ||
+                 (payId is string && payId.size() > 0 && isExistingPaymentNotVerified(payId))) &&
+                isPaymentVerifiedAdminUpdate(changed)) ||
                isUnpaidActivation(changed) ||
                isAdminGeneralManagement(changed);
       }
@@ -805,6 +814,40 @@ service cloud.firestore {
                 (exists(invPath) && invAfter.totalAmount == get(invPath).data.totalAmount + orderData.price));
       }
 
+      function isValidCustomerAddonInvoiceLineAfter(item, orderData) {
+        return item is map &&
+               item.get('orderId', '') == orderData.id &&
+               item.get('amount', -1) == orderData.price;
+      }
+
+      function isValidCustomerAddonInvoiceCreateAfter(invAfter, orderData) {
+        return invAfter.get('lineItems', null) is list &&
+               invAfter.lineItems.size() == 1 &&
+               isValidCustomerAddonInvoiceLineAfter(invAfter.lineItems[0], orderData) &&
+               invAfter.get('subtotal', -1) == orderData.price &&
+               invAfter.totalAmount == orderData.price;
+      }
+
+      function isValidCustomerAddonInvoiceUpdateAfter(invBefore, invAfter, orderData) {
+        return invBefore.get('lineItems', null) is list &&
+               invAfter.get('lineItems', null) is list &&
+               invAfter.lineItems.size() == invBefore.lineItems.size() + 1 &&
+               (invBefore.lineItems.size() == 0 ||
+                invAfter.lineItems[0:invBefore.lineItems.size()] == invBefore.lineItems) &&
+               isValidCustomerAddonInvoiceLineAfter(invAfter.lineItems[invBefore.lineItems.size()], orderData) &&
+               invAfter.get('subtotal', -1) == invBefore.get('subtotal', 0) + orderData.price &&
+               invAfter.totalAmount == invBefore.totalAmount + orderData.price;
+      }
+
+      function isValidCustomerAddonInvoiceMutation(orderData) {
+        let invPath = /databases/$(database)/documents/invoices/$(orderData.invoiceId);
+        return existsAfter(invPath) &&
+               getAfter(invPath).data.customerId == orderData.customerId &&
+               getAfter(invPath).data.subscriptionId == orderData.subscriptionId &&
+               ((!exists(invPath) && isValidCustomerAddonInvoiceCreateAfter(getAfter(invPath).data, orderData)) ||
+                (exists(invPath) && isValidCustomerAddonInvoiceUpdateAfter(get(invPath).data, getAfter(invPath).data, orderData)));
+      }
+
 
       allow read: if isSignedIn() &&
                       (resource == null ||
@@ -829,16 +872,40 @@ service cloud.firestore {
         return exists(hPath) && get(hPath).data.status == 'active';
       }
 
-      function isValidRoutingAddressSnapshot() {
-        return (unchanged('address') ||
-                (request.resource.data.get('address', null) is string &&
-                 request.resource.data.address.size() > 0)) &&
-               (unchanged('addressCoords') ||
-                request.resource.data.get('addressCoords', null) == null ||
-                (request.resource.data.addressCoords is map &&
-                 request.resource.data.addressCoords.keys().hasOnly(['lat', 'lng']) &&
-                 request.resource.data.addressCoords.get('lat', null) is number &&
-                 request.resource.data.addressCoords.get('lng', null) is number));
+      function expectedOrderAddress(addrData) {
+        let l1 = addrData.get('line1', null) is string ? addrData.line1 : '';
+        let l2 = addrData.get('line2', null) is string ? addrData.line2 : '';
+        let c = addrData.get('city', null) is string ? addrData.city : '';
+        let p = addrData.get('pincode', null) is string ? addrData.pincode : '';
+        return (l1 + ' ' + l2 + ', ' + c + ', ' + p).trim();
+      }
+
+      function hasValidAddrCoords(addrData) {
+        let lat = addrData.get('lat', null);
+        let lng = addrData.get('lng', null);
+        return lat is number && lng is number &&
+               lat >= -90 && lat <= 90 &&
+               lng >= -180 && lng <= 180;
+      }
+
+      function matchesExpectedAddressCoords(addrData, actualCoords) {
+        return hasValidAddrCoords(addrData)
+          ? (actualCoords is map &&
+             actualCoords.keys().hasOnly(['lat', 'lng']) &&
+             actualCoords.get('lat', null) == addrData.lat &&
+             actualCoords.get('lng', null) == addrData.lng)
+          : actualCoords == null;
+      }
+
+      function isValidRoutingAddressSnapshot(addrData) {
+        let routingChanged = !unchanged('deliveryAddressId') ||
+                             !unchanged('address') ||
+                             !unchanged('addressCoords');
+        return !routingChanged ||
+               (request.resource.data.get('address', null) is string &&
+                request.resource.data.address.size() > 0 &&
+                request.resource.data.address == expectedOrderAddress(addrData) &&
+                matchesExpectedAddressCoords(addrData, request.resource.data.get('addressCoords', null)));
       }
 
       function checkRoutingAddressAndZone(addrData, zoneData) {
@@ -848,7 +915,7 @@ service cloud.firestore {
                  addrData.get('pincode', null) != null &&
                  zoneData.get('pincodes', null) is list &&
                  zoneData.pincodes.hasAny([addrData.pincode]))) &&
-               isValidRoutingAddressSnapshot();
+               isValidRoutingAddressSnapshot(addrData);
       }
 
       function checkOrderRoutingRefs(customerId) {
@@ -863,14 +930,38 @@ service cloud.firestore {
                );
       }
 
+      function isTrustedPartnerForZone(partnerId, zoneId) {
+        let pPath = /databases/$(database)/documents/users/$(partnerId);
+        let pData = exists(pPath) ? get(pPath).data : null;
+        return pData != null &&
+               isDocRoleActive(pData, 'delivery_partner') &&
+               pData.get('zoneIds', null) is list &&
+               pData.zoneIds.hasAny([zoneId]);
+      }
+
+      function isPartnerResetToNull() {
+        return request.resource.data.get('deliveryPartnerId', null) == null &&
+               request.resource.data.get('driverName', null) == null &&
+               request.resource.data.get('driverPhone', null) == null;
+      }
+
+      function isPartnerRetainedForZoneChange() {
+        let pid = request.resource.data.get('deliveryPartnerId', null);
+        return unchanged('deliveryPartnerId') &&
+               unchanged('driverName') &&
+               unchanged('driverPhone') &&
+               pid is string &&
+               pid.size() > 0 &&
+               isTrustedPartnerForZone(pid, request.resource.data.zoneId);
+      }
+
       function isValidOrderRoutingUpdate(customerId) {
-        return (unchanged('deliveryPartnerId') || request.resource.data.get('deliveryPartnerId', null) == null) &&
-               ((unchanged('driverName') && unchanged('driverPhone')) ||
-                (request.resource.data.get('deliveryPartnerId', null) == null &&
-                 request.resource.data.get('driverName', null) == null &&
-                 request.resource.data.get('driverPhone', null) == null)) &&
-               request.resource.data.get('deliveryAddressId', null) is string &&
+        return request.resource.data.get('deliveryAddressId', null) is string &&
                request.resource.data.get('zoneId', null) is string &&
+               (unchanged('zoneId')
+                 ? ((unchanged('deliveryPartnerId') || request.resource.data.get('deliveryPartnerId', null) == null) &&
+                    ((unchanged('driverName') && unchanged('driverPhone')) || isPartnerResetToNull()))
+                 : (isPartnerResetToNull() || isPartnerRetainedForZoneChange())) &&
                checkOrderRoutingRefs(customerId);
       }
 
@@ -1021,7 +1112,7 @@ service cloud.firestore {
                        ('createdAt' in request.resource.data) &&
                        ('invoiceId' in request.resource.data) &&
                        request.resource.data.invoiceId is string &&
-                       isValidAddonInvoiceMutation(request.resource.data) &&
+                       isValidCustomerAddonInvoiceMutation(request.resource.data) &&
                        request.resource.data.keys().hasOnly([
                          'id', 'source', 'customerId', 'subscriptionId', 'planTier',
                          'mealType', 'date', 'mealName', 'itemsLabel', 'mealQuantity',
@@ -1131,8 +1222,51 @@ service cloud.firestore {
       }
     }
 
+    // ---------- paymentLocks/{invoiceId} ----------
+    match /paymentLocks/{invoiceId} {
+      allow get: if isAdmin() || (
+        isCustomer() && (
+          (resource == null &&
+           exists(/databases/$(database)/documents/invoices/$(invoiceId)) &&
+           get(/databases/$(database)/documents/invoices/$(invoiceId)).data.customerId == request.auth.uid) ||
+          (resource != null && resource.data.customerId == request.auth.uid)
+        )
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (
+        isCustomer() &&
+        request.resource.data.keys().hasOnly(['customerId', 'invoiceId', 'paymentId', 'status', 'createdAt', 'updatedAt']) &&
+        request.resource.data.keys().hasAll(['customerId', 'invoiceId', 'paymentId', 'status', 'createdAt', 'updatedAt']) &&
+        request.resource.data.customerId == request.auth.uid &&
+        request.resource.data.invoiceId == invoiceId &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.paymentId is string &&
+        request.resource.data.paymentId.size() > 0 &&
+        exists(/databases/$(database)/documents/invoices/$(invoiceId)) &&
+        get(/databases/$(database)/documents/invoices/$(invoiceId)).data.customerId == request.auth.uid &&
+        !exists(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)) &&
+        existsAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)) &&
+        getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.customerId == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.get('invoiceId', null) == invoiceId &&
+        getAfter(/databases/$(database)/documents/payments/$(request.resource.data.paymentId)).data.status == 'pending'
+      );
+      allow update, delete: if isAdmin();
+    }
+
     // ---------- payments/{paymentId} ----------
     match /payments/{paymentId} {
+      function hasValidPaymentLockAfter(invId) {
+        let lockPath = /databases/$(database)/documents/paymentLocks/$(invId);
+        return exists(/databases/$(database)/documents/invoices/$(invId)) &&
+               get(/databases/$(database)/documents/invoices/$(invId)).data.customerId == request.auth.uid &&
+               !exists(lockPath) &&
+               existsAfter(lockPath) &&
+               getAfter(lockPath).data.get('customerId', null) == request.auth.uid &&
+               getAfter(lockPath).data.get('invoiceId', null) == invId &&
+               getAfter(lockPath).data.get('paymentId', null) == paymentId &&
+               getAfter(lockPath).data.get('status', null) == 'pending';
+      }
+
       allow read: if isSignedIn() && (resource == null || resource.data.customerId == request.auth.uid || isAdmin() || isAccounts());
       // Security hardening: require createdAt (queries use orderBy('createdAt'))
       // and enforce a strict field allowlist to prevent unauthorized fields.
@@ -1164,8 +1298,8 @@ service cloud.firestore {
                        (!('invoiceId' in request.resource.data) ||
                         request.resource.data.invoiceId == null ||
                         (request.resource.data.invoiceId is string &&
-                         exists(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)) &&
-                         get(/databases/$(database)/documents/invoices/$(request.resource.data.invoiceId)).data.customerId == request.auth.uid)) &&
+                         request.resource.data.invoiceId.size() > 0 &&
+                         hasValidPaymentLockAfter(request.resource.data.invoiceId))) &&
                        request.resource.data.keys().hasOnly([
                          'id', 'subscriptionId', 'invoiceId', 'customerId', 'customerName', 'customerDisplayId',
                          'amount', 'currency', 'purpose', 'paymentMethod', 'referenceNumber',
@@ -1181,6 +1315,29 @@ service cloud.firestore {
         let doc = isSignedIn() ? callerDoc() : null;
         let active = doc != null && doc.get('isActive', true) == true;
         return active ? doc.get('role', null) : null;
+      }
+
+      function isValidCustomerAddonOrderRefForInvoice(ordId, amount) {
+        let orderPath = /databases/$(database)/documents/orders/$(ordId);
+        let ord = existsAfter(orderPath) ? getAfter(orderPath).data : null;
+        return !exists(orderPath) &&
+               ord != null &&
+               ord.get('customerId', null) == request.auth.uid &&
+               ord.get('subscriptionId', null) == request.resource.data.subscriptionId &&
+               ord.get('isAddon', false) == true &&
+               ord.get('invoiceId', null) == invoiceId &&
+               ord.get('price', null) == amount;
+      }
+
+      function isValidCustomerAddonInvoiceCreateItem(item) {
+        return item is map &&
+               item.get('orderId', '') is string &&
+               item.orderId.size() > 0 &&
+               item.get('amount', -1) is number &&
+               item.amount > 0 &&
+               request.resource.data.subtotal == item.amount &&
+               request.resource.data.totalAmount == item.amount &&
+               isValidCustomerAddonOrderRefForInvoice(item.orderId, item.amount);
       }
 
       allow read: if isSignedIn() && (resource == null || resource.data.customerId == request.auth.uid || isAdmin() || isAccounts());
@@ -1202,7 +1359,8 @@ service cloud.firestore {
                         request.resource.data.currency == 'INR' &&
                         ('lineItems' in request.resource.data) &&
                         request.resource.data.lineItems is list &&
-                        request.resource.data.lineItems.size() > 0 &&
+                        request.resource.data.lineItems.size() == 1 &&
+                        isValidCustomerAddonInvoiceCreateItem(request.resource.data.lineItems[0]) &&
                         request.resource.data.get('confirmedRefunds', 0) == 0 &&
                         request.resource.data.get('depositHeld', 0) == 0 &&
                         request.resource.data.get('remainingToRefund', 0) == 0 &&
@@ -1233,7 +1391,7 @@ service cloud.firestore {
                prev.lineItems is list &&
                d.lineItems is list &&
                d.lineItems.size() == prev.lineItems.size() + 1 &&
-               d.lineItems.hasAll(prev.lineItems) &&
+               (prev.lineItems.size() == 0 || d.lineItems[0:prev.lineItems.size()] == prev.lineItems) &&
                added is map &&
                added.get('orderId', '') is string &&
                added.orderId.size() > 0 &&
@@ -1485,7 +1643,9 @@ service cloud.firestore {
       }
 
       // Dedicated rule for unpaid activation audit integrity
-      allow create: if isValidUnpaidAuditCreate(logId) || isValidRegularAuditCreate();
+      allow create: if request.resource.data.get('action', '') == 'admin_subscription_unpaid_activation'
+                       ? isValidUnpaidAuditCreate(logId)
+                       : isValidRegularAuditCreate();
 
       allow update, delete: if false; // Audit logs must be immutable
     }

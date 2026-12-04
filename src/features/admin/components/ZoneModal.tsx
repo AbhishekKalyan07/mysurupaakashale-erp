@@ -146,25 +146,28 @@ export function ZoneModal({ zone, onClose }: Props) {
         const customId = data.id.trim();
         setIsCreatingWithId(true);
         try {
-          const existing = await deliveryZoneRepository.getById(customId);
-          if (existing) {
-            const msg = `Zone ID "${customId}" already exists.`;
-            setError("id", { type: "manual", message: msg });
-            toast.error(msg);
-            return;
+          try {
+            await deliveryZoneRepository.createZoneIfAbsent(
+              {
+                name: data.name,
+                city: data.city,
+                pincodes: parsedPincodes,
+                boundary: null,
+                kitchenId: data.kitchenId,
+                isActive: data.isActive,
+                createdAt: serverTimestamp() as unknown as Timestamp,
+              } as Omit<DeliveryZone, "id">,
+              customId,
+            );
+          } catch (err) {
+            const msg = (err as Error)?.message || "Failed to save zone";
+            if (msg.includes("already exists")) {
+              setError("id", { type: "manual", message: msg });
+              toast.error(msg);
+              return;
+            }
+            throw err;
           }
-          await deliveryZoneRepository.create(
-            {
-              name: data.name,
-              city: data.city,
-              pincodes: parsedPincodes,
-              boundary: null,
-              kitchenId: data.kitchenId,
-              isActive: data.isActive,
-              createdAt: serverTimestamp() as unknown as Timestamp,
-            } as Omit<DeliveryZone, "id">,
-            customId,
-          );
           const currentUser = getAuth().currentUser;
           if (currentUser) {
             await auditRepository.logAction(

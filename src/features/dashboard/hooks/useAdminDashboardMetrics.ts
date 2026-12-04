@@ -59,6 +59,89 @@ export interface AdminMetrics {
   generationRuns: import("@/shared/types").OrderGenerationRun[];
 }
 
+type MetricSource = "counts" | "orders" | "feedback" | "payments" | "runs";
+
+function createInitialAdminMetrics(): AdminMetrics {
+  return {
+    totalCustomers: 0,
+    activeDrivers: 0,
+    activeSubscriptions: 0,
+    todayOrders: {
+      total: 0,
+      scheduled: 0,
+      preparing: 0,
+      ready: 0,
+      outForDelivery: 0,
+      delivered: 0,
+      cancelled: 0,
+      unassigned: 0,
+      failedDeliveries: 0,
+      avgDeliveryTimeMins: 0,
+    },
+    revenueToday: 0,
+    failedPayments: 0,
+    openComplaints: 0,
+    kitchenSLA: 100,
+    deliverySLA: 100,
+    kitchenSLAStats: {
+      preparingCount: 0,
+      packingCount: 0,
+      packedCount: 0,
+      readyCount: 0,
+      avgPrepTimeMins: 0,
+      avgPackTimeMins: 0,
+    },
+    driverStats: {
+      active: 0,
+      busy: 0,
+      available: 0,
+      assignedOrders: 0,
+      deliveredOrders: 0,
+      pendingOrders: 0,
+      avgOrdersPerDriver: 0,
+      utilizationPercent: 0,
+    },
+    systemStatus: "healthy",
+    firestoreStatus: "connected",
+    generationRuns: [],
+  };
+}
+
+function buildDriverStats(
+  activeDrivers: number,
+  orderCounts?: Partial<{
+    busy: number;
+    assignedOrders: number;
+    deliveredOrders: number;
+    pendingOrders: number;
+  }>,
+): AdminMetrics["driverStats"] {
+  const {
+    busy = 0,
+    assignedOrders = 0,
+    deliveredOrders = 0,
+    pendingOrders = 0,
+  } = orderCounts ?? {};
+  const available = Math.max(0, activeDrivers - busy);
+  const avgOrdersPerDriver =
+    activeDrivers > 0
+      ? Math.round((assignedOrders / activeDrivers) * 10) / 10
+      : 0;
+  const utilizationPercent =
+    activeDrivers > 0 ? Math.round((busy / activeDrivers) * 100) : 0;
+
+  return {
+    active: activeDrivers,
+    busy,
+    available,
+    assignedOrders,
+    deliveredOrders,
+    pendingOrders,
+    avgOrdersPerDriver,
+    utilizationPercent,
+  };
+}
+
 export function useAdminDashboardMetrics() {
   const queryClient = useQueryClient();
   const today = getTodayInTimezone();
@@ -69,55 +152,41 @@ export function useAdminDashboardMetrics() {
   );
 
   useEffect(() => {
+    const sourceErrors = new Map<MetricSource, boolean>();
+
+    const getHealthStatus = (): Pick<
+      AdminMetrics,
+      "firestoreStatus" | "systemStatus"
+    > => {
+      const hasError = Array.from(sourceErrors.values()).some(Boolean);
+      return {
+        firestoreStatus: hasError ? "offline" : "connected",
+        systemStatus: hasError ? "degraded" : "healthy",
+      };
+    };
+
     const updateMetrics = (partial: Partial<AdminMetrics>) => {
-      queryClient.setQueryData<AdminMetrics>(queryKey, (old) => {
-        if (!old)
-          return {
-            totalCustomers: 0,
-            activeDrivers: 0,
-            activeSubscriptions: 0,
-            todayOrders: {
-              total: 0,
-              scheduled: 0,
-              preparing: 0,
-              ready: 0,
-              outForDelivery: 0,
-              delivered: 0,
-              cancelled: 0,
-              unassigned: 0,
-              failedDeliveries: 0,
-              avgDeliveryTimeMins: 0,
-            },
-            revenueToday: 0,
-            failedPayments: 0,
-            openComplaints: 0,
-            kitchenSLA: 100,
-            deliverySLA: 100,
-            kitchenSLAStats: {
-              preparingCount: 0,
-              packingCount: 0,
-              packedCount: 0,
-              readyCount: 0,
-              avgPrepTimeMins: 0,
-              avgPackTimeMins: 0,
-            },
-            driverStats: {
-              active: 0,
-              busy: 0,
-              available: 0,
-              assignedOrders: 0,
-              deliveredOrders: 0,
-              pendingOrders: 0,
-              avgOrdersPerDriver: 0,
-              utilizationPercent: 0,
-            },
-            systemStatus: "healthy",
-            firestoreStatus: "connected",
-            generationRuns: [],
-            ...partial,
-          };
-        return { ...old, ...partial };
+      queryClient.setQueryData<AdminMetrics>(queryKey, (old) => ({
+        ...createInitialAdminMetrics(),
+        ...old,
+        ...partial,
+      }));
+    };
+
+    const markSourceSuccess = (
+      source: MetricSource,
+      partial: Partial<AdminMetrics>,
+    ) => {
+      sourceErrors.delete(source);
+      updateMetrics({
+        ...partial,
+        ...getHealthStatus(),
       });
+    };
+
+    const markSourceError = (source: MetricSource) => {
+      sourceErrors.set(source, true);
+      updateMetrics(getHealthStatus());
     };
 
     let isCancelled = false;
@@ -143,17 +212,22 @@ export function useAdminDashboardMetrics() {
           ),
         ]);
         if (isCancelled) return;
-        updateMetrics({
-          totalCustomers: customersSnap.data().count,
-          activeDrivers: driversSnap.data().count,
-          activeSubscriptions: subsSnap.data().count,
+        sourceErrors.delete("counts");
+        const nextActiveDrivers = driversSnap.data().count;
+        queryClient.setQueryData<AdminMetrics>(queryKey, (old) => {
+          const base = { ...createInitialAdminMetrics(), ...old };
+          return {
+            ...base,
+            totalCustomers: customersSnap.data().count,
+            activeDrivers: nextActiveDrivers,
+            activeSubscriptions: subsSnap.data().count,
+            driverStats: buildDriverStats(nextActiveDrivers, base.driverStats),
+            ...getHealthStatus(),
+          };
         });
       } catch {
         if (!isCancelled) {
-          updateMetrics({
-            firestoreStatus: "offline",
-            systemStatus: "degraded",
-          });
+          markSourceError("counts");
         }
       }
     };
@@ -369,20 +443,13 @@ export function useAdminDashboardMetrics() {
           0,
         );
 
+        sourceErrors.delete("orders");
         queryClient.setQueryData<AdminMetrics>(queryKey, (old) => {
-          const totalActiveDrivers = old?.activeDrivers || 0;
-          const available = Math.max(0, totalActiveDrivers - busyDrivers);
-          const avgOrdersPerDriver =
-            totalActiveDrivers > 0
-              ? Math.round((assignedOrders / totalActiveDrivers) * 10) / 10
-              : 0;
-          const utilizationPercent =
-            totalActiveDrivers > 0
-              ? Math.round((busyDrivers / totalActiveDrivers) * 100)
-              : 0;
+          const base = { ...createInitialAdminMetrics(), ...old };
+          const totalActiveDrivers = base.activeDrivers || 0;
 
           return {
-            ...old!,
+            ...base,
             todayOrders: {
               total: snap.size,
               scheduled,
@@ -406,22 +473,19 @@ export function useAdminDashboardMetrics() {
               avgPrepTimeMins,
               avgPackTimeMins,
             },
-            driverStats: {
-              active: totalActiveDrivers,
+            driverStats: buildDriverStats(totalActiveDrivers, {
               busy: busyDrivers,
-              available,
               assignedOrders,
               deliveredOrders,
               pendingOrders,
-              avgOrdersPerDriver,
-              utilizationPercent,
-            },
+            }),
+            ...getHealthStatus(),
           };
         });
       },
       (_error) => {
         // If offline or permission denied
-        updateMetrics({ firestoreStatus: "offline", systemStatus: "degraded" });
+        markSourceError("orders");
       },
     );
 
@@ -430,9 +494,8 @@ export function useAdminDashboardMetrics() {
         collection(db, "feedback"),
         where("status", "in", ["new", "investigating"]),
       ),
-      (snap) => updateMetrics({ openComplaints: snap.size }),
-      (_error) =>
-        updateMetrics({ firestoreStatus: "offline", systemStatus: "degraded" }),
+      (snap) => markSourceSuccess("feedback", { openComplaints: snap.size }),
+      (_error) => markSourceError("feedback"),
     );
 
     // Calculate IST boundaries for 'today'
@@ -459,10 +522,9 @@ export function useAdminDashboardMetrics() {
         orderBy("createdAt", "desc"),
       ),
       (snap) => {
-        updateMetrics({ failedPayments: snap.size });
+        markSourceSuccess("payments", { failedPayments: snap.size });
       },
-      (_error) =>
-        updateMetrics({ firestoreStatus: "offline", systemStatus: "degraded" }),
+      (_error) => markSourceError("payments"),
     );
 
     const unsubRuns = onSnapshot(
@@ -471,10 +533,9 @@ export function useAdminDashboardMetrics() {
         const runs = snap.docs.map(
           (doc) => doc.data() as import("@/shared/types").OrderGenerationRun,
         );
-        updateMetrics({ generationRuns: runs });
+        markSourceSuccess("runs", { generationRuns: runs });
       },
-      (_error) =>
-        updateMetrics({ firestoreStatus: "offline", systemStatus: "degraded" }),
+      (_error) => markSourceError("runs"),
     );
 
     return () => {
@@ -489,49 +550,7 @@ export function useAdminDashboardMetrics() {
 
   return useQuery({
     queryKey,
-    queryFn: async (): Promise<AdminMetrics> => ({
-      totalCustomers: 0,
-      activeDrivers: 0,
-      activeSubscriptions: 0,
-      todayOrders: {
-        total: 0,
-        scheduled: 0,
-        preparing: 0,
-        ready: 0,
-        outForDelivery: 0,
-        delivered: 0,
-        cancelled: 0,
-        unassigned: 0,
-        failedDeliveries: 0,
-        avgDeliveryTimeMins: 0,
-      },
-      revenueToday: 0,
-      failedPayments: 0,
-      openComplaints: 0,
-      kitchenSLA: 100,
-      deliverySLA: 100,
-      kitchenSLAStats: {
-        preparingCount: 0,
-        packingCount: 0,
-        packedCount: 0,
-        readyCount: 0,
-        avgPrepTimeMins: 0,
-        avgPackTimeMins: 0,
-      },
-      driverStats: {
-        active: 0,
-        busy: 0,
-        available: 0,
-        assignedOrders: 0,
-        deliveredOrders: 0,
-        pendingOrders: 0,
-        avgOrdersPerDriver: 0,
-        utilizationPercent: 0,
-      },
-      systemStatus: "healthy",
-      firestoreStatus: "connected",
-      generationRuns: [],
-    }),
+    queryFn: async (): Promise<AdminMetrics> => createInitialAdminMetrics(),
     staleTime: Infinity,
   });
 }

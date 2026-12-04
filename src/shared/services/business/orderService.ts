@@ -1390,7 +1390,6 @@ class OrderService {
 
     // Base deterministic add-on order ID for idempotency (versioned on cancelled re-order)
     const baseAddonOrderId = `ord_${subscription.id}_${today}_${mealType}_addon_${addonId}`;
-    let actualOrderId = baseAddonOrderId;
 
     // Locate or derive appropriate open add-on invoice (NEVER collide with cycle-end inv_${sub}_${endDate})
     const effectiveEndDate = subscription.endDate || today;
@@ -1423,189 +1422,207 @@ class OrderService {
       );
     }
 
-    let actualInvoiceId: string | null = null;
-    let isDuplicate = false;
+    // Atomic transaction for order creation and invoice line update (attempt-local IDs & duplicate state)
+    const { actualOrderId, actualInvoiceId, isDuplicate } = await runTransaction(
+      db,
+      async (txn) => {
+        let attemptOrderId = baseAddonOrderId;
+        let attemptInvoiceId: string | null = null;
+        let attemptIsDuplicate = false;
 
-    // Atomic transaction for order creation and invoice line update
-    await runTransaction(db, async (txn) => {
-      let targetOrderRef = doc(db, "orders", baseAddonOrderId);
-      let candidateId = baseAddonOrderId;
-      const MAX_REORDER_ATTEMPTS = 20;
+        let targetOrderRef = doc(db, "orders", baseAddonOrderId);
+        let candidateId = baseAddonOrderId;
+        const MAX_REORDER_ATTEMPTS = 20;
 
-      for (let attempt = 1; attempt <= MAX_REORDER_ATTEMPTS; attempt++) {
-        candidateId = attempt === 1 ? baseAddonOrderId : `${baseAddonOrderId}_r${attempt}`;
-        const candidateRef = doc(db, "orders", candidateId);
-        const orderSnap = await txn.get(candidateRef);
-        const orderExists =
-          typeof orderSnap.exists === "function"
-            ? orderSnap.exists()
-            : Boolean(orderSnap.exists);
-        const orderData =
-          typeof orderSnap.data === "function"
-            ? (orderSnap.data() as Order)
-            : undefined;
+        for (let attempt = 1; attempt <= MAX_REORDER_ATTEMPTS; attempt++) {
+          candidateId =
+            attempt === 1
+              ? baseAddonOrderId
+              : `${baseAddonOrderId}_r${attempt}`;
+          const candidateRef = doc(db, "orders", candidateId);
+          const orderSnap = await txn.get(candidateRef);
+          const orderExists =
+            typeof orderSnap.exists === "function"
+              ? orderSnap.exists()
+              : Boolean(orderSnap.exists);
+          const orderData =
+            typeof orderSnap.data === "function"
+              ? (orderSnap.data() as Order)
+              : undefined;
 
-        if (!orderExists) {
-          targetOrderRef = candidateRef;
-          actualOrderId = candidateId;
-          break;
+          if (!orderExists) {
+            targetOrderRef = candidateRef;
+            attemptOrderId = candidateId;
+            break;
+          }
+          if (orderData && orderData.status !== "cancelled") {
+            attemptOrderId = candidateId;
+            attemptInvoiceId =
+              orderData.invoiceId || preferredInvoiceId || defaultAddonInvoiceId;
+            attemptIsDuplicate = true;
+            return {
+              actualOrderId: attemptOrderId,
+              actualInvoiceId: attemptInvoiceId,
+              isDuplicate: attemptIsDuplicate,
+            }; // Idempotent: active add-on already created and billed
+          }
+          // Existing doc is cancelled — probe next versioned suffix so allow-create rules apply cleanly
+          if (attempt === MAX_REORDER_ATTEMPTS) {
+            throw new Error("Maximum daily add-on re-order limit reached.");
+          }
         }
-        if (orderData && orderData.status !== "cancelled") {
-          actualOrderId = candidateId;
-          actualInvoiceId =
-            orderData.invoiceId || preferredInvoiceId || defaultAddonInvoiceId;
-          isDuplicate = true;
-          return; // Idempotent: active add-on already created and billed
-        }
-        // Existing doc is cancelled — probe next versioned suffix so allow-create rules apply cleanly
-        if (attempt === MAX_REORDER_ATTEMPTS) {
-          throw new Error("Maximum daily add-on re-order limit reached.");
-        }
-      }
 
-      const invoiceCandidates: string[] = [];
-      if (preferredInvoiceId) invoiceCandidates.push(preferredInvoiceId);
-      for (let attempt = 1; attempt <= 20; attempt++) {
-        const cand =
-          attempt === 1
-            ? defaultAddonInvoiceId
-            : `${defaultAddonInvoiceId}_r${attempt}`;
-        if (!invoiceCandidates.includes(cand)) invoiceCandidates.push(cand);
-      }
-
-      let targetInvoiceRef = doc(db, "invoices", defaultAddonInvoiceId);
-      let invExists = false;
-      let invData: any = undefined;
-
-      for (const candId of invoiceCandidates) {
-        const candRef = doc(db, "invoices", candId);
-        const snap = await txn.get(candRef);
-        const exists =
-          typeof snap.exists === "function"
-            ? snap.exists()
-            : Boolean(snap.exists);
-        const data =
-          typeof snap.data === "function" ? (snap.data() as any) : undefined;
-        if (
-          !exists ||
-          (data && ["issued", "draft", "overdue"].includes(data.status))
-        ) {
-          actualInvoiceId = candId;
-          targetInvoiceRef = candRef;
-          invExists = exists;
-          invData = data;
-          break;
+        const invoiceCandidates: string[] = [];
+        if (preferredInvoiceId) invoiceCandidates.push(preferredInvoiceId);
+        for (let attempt = 1; attempt <= 20; attempt++) {
+          const cand =
+            attempt === 1
+              ? defaultAddonInvoiceId
+              : `${defaultAddonInvoiceId}_r${attempt}`;
+          if (!invoiceCandidates.includes(cand)) invoiceCandidates.push(cand);
         }
-      }
-      if (!actualInvoiceId) {
-        throw new Error(
-          "Unable to allocate an open invoice for this add-on order.",
+
+        let targetInvoiceRef = doc(db, "invoices", defaultAddonInvoiceId);
+        let invExists = false;
+        let invData: any = undefined;
+
+        for (const candId of invoiceCandidates) {
+          const candRef = doc(db, "invoices", candId);
+          const snap = await txn.get(candRef);
+          const exists =
+            typeof snap.exists === "function"
+              ? snap.exists()
+              : Boolean(snap.exists);
+          const data =
+            typeof snap.data === "function" ? (snap.data() as any) : undefined;
+          if (
+            !exists ||
+            (data && ["issued", "draft", "overdue"].includes(data.status))
+          ) {
+            attemptInvoiceId = candId;
+            targetInvoiceRef = candRef;
+            invExists = exists;
+            invData = data;
+            break;
+          }
+        }
+        if (!attemptInvoiceId) {
+          throw new Error(
+            "Unable to allocate an open invoice for this add-on order.",
+          );
+        }
+
+        const existingLineItems =
+          invExists && invData?.lineItems ? [...invData.lineItems] : [];
+        const alreadyHasLineItem = existingLineItems.some(
+          (li: any) => li.orderId === attemptOrderId,
         );
-      }
 
-      const existingLineItems =
-        invExists && invData?.lineItems ? [...invData.lineItems] : [];
-      const alreadyHasLineItem = existingLineItems.some(
-        (li: any) => li.orderId === actualOrderId,
-      );
+        const newLineItem = {
+          description: `Add-on: ${addon.name} (${mealType.toUpperCase()}) - ${quantity}x @ ₹${unitPrice}`,
+          quantity,
+          unitPrice,
+          amount: total,
+          addonId,
+          mealType,
+          orderId: attemptOrderId,
+        };
 
-      const newLineItem = {
-        description: `Add-on: ${addon.name} (${mealType.toUpperCase()}) - ${quantity}x @ ₹${unitPrice}`,
-        quantity,
-        unitPrice,
-        amount: total,
-        addonId,
-        mealType,
-        orderId: actualOrderId,
-      };
-
-      const addonOrder: Partial<Order> = {
-        id: actualOrderId,
-        source: "subscription",
-        customerId: subscription.customerId,
-        subscriptionId: subscription.id,
-        planTier: subscription.planTier || "regular",
-        mealType,
-        date: today,
-        mealName: `${addon.name} (Add-on)`,
-        itemsLabel: `${addon.name} x${quantity}`,
-        mealQuantity: quantity,
-        price: total,
-        currency: "INR",
-        isAddon: true,
-        addonId,
-        addonName: addon.name,
-        addonQuantity: quantity,
-        addonUnitPrice: unitPrice,
-        status: "scheduled",
-        kitchenStatus: "scheduled",
-        deliveryAddressId: subscription.deliveryAddressId,
-        zoneId: resolvedZoneId,
-        kitchenId: resolvedKitchenId,
-        deliveryPartnerId: null,
-        deliveryWindow: operationalSettingsService.getDeliveryWindowSync(mealType),
-        paymentId: null,
-        invoiceId: actualInvoiceId,
-        selectedOptionId: null,
-      };
-
-      txn.set(
-        targetOrderRef,
-        stripUndefined({
-          ...addonOrder,
-          createdAt: serverTimestamp() as unknown as Timestamp,
-          updatedAt: serverTimestamp() as unknown as Timestamp,
-        }),
-      );
-
-      const historyRef = doc(
-        collection(db, "orders", actualOrderId, "workflowHistory"),
-      );
-      txn.set(historyRef, {
-        fromStatus: "none",
-        toStatus: "scheduled",
-        notes: `Customer added today's add-on: ${addon.name} x${quantity}`,
-        changedAt: serverTimestamp(),
-        changedBy: actor.uid,
-      });
-
-      if (invExists && invData) {
-        if (!alreadyHasLineItem) {
-          const updatedLineItems = [...existingLineItems, newLineItem];
-          const newSubtotal = (invData.subtotal || 0) + total;
-          const newTotalAmount = (invData.totalAmount || 0) + total;
-          txn.update(targetInvoiceRef, {
-            lineItems: updatedLineItems,
-            subtotal: newSubtotal,
-            totalAmount: newTotalAmount,
-            updatedAt: serverTimestamp() as unknown as Timestamp,
-          });
-        }
-      } else {
-        const invPayload = {
-          id: actualInvoiceId!,
-          invoiceNumber: `INV-${subscription.customerId.substring(0, 4).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`,
+        const addonOrder: Partial<Order> = {
+          id: attemptOrderId,
+          source: "subscription",
           customerId: subscription.customerId,
           subscriptionId: subscription.id,
-          lineItems: [newLineItem],
-          subtotal: total,
-          taxRate: 0,
-          taxAmount: 0,
-          totalAmount: total,
-          depositHeld: 0,
+          planTier: subscription.planTier || "regular",
+          mealType,
+          date: today,
+          mealName: `${addon.name} (Add-on)`,
+          itemsLabel: `${addon.name} x${quantity}`,
+          mealQuantity: quantity,
+          price: total,
           currency: "INR",
-          status: "issued",
-          billingPeriodStart: subscription.startDate || today,
-          billingPeriodEnd: subscription.endDate || today,
-          dueDate: today,
-          paidAt: null,
+          isAddon: true,
+          addonId,
+          addonName: addon.name,
+          addonQuantity: quantity,
+          addonUnitPrice: unitPrice,
+          status: "scheduled",
+          kitchenStatus: "scheduled",
+          deliveryAddressId: subscription.deliveryAddressId,
+          zoneId: resolvedZoneId,
+          kitchenId: resolvedKitchenId,
+          deliveryPartnerId: null,
+          deliveryWindow:
+            operationalSettingsService.getDeliveryWindowSync(mealType),
           paymentId: null,
-          createdAt: serverTimestamp() as unknown as Timestamp,
-          updatedAt: serverTimestamp() as unknown as Timestamp,
+          invoiceId: attemptInvoiceId,
+          selectedOptionId: null,
         };
-        txn.set(targetInvoiceRef, invPayload);
-      }
-    });
+
+        txn.set(
+          targetOrderRef,
+          stripUndefined({
+            ...addonOrder,
+            createdAt: serverTimestamp() as unknown as Timestamp,
+            updatedAt: serverTimestamp() as unknown as Timestamp,
+          }),
+        );
+
+        const historyRef = doc(
+          collection(db, "orders", attemptOrderId, "workflowHistory"),
+        );
+        txn.set(historyRef, {
+          fromStatus: "none",
+          toStatus: "scheduled",
+          notes: `Customer added today's add-on: ${addon.name} x${quantity}`,
+          changedAt: serverTimestamp(),
+          changedBy: actor.uid,
+        });
+
+        if (invExists && invData) {
+          if (!alreadyHasLineItem) {
+            const updatedLineItems = [...existingLineItems, newLineItem];
+            const newSubtotal = (invData.subtotal || 0) + total;
+            const newTotalAmount = (invData.totalAmount || 0) + total;
+            txn.update(targetInvoiceRef, {
+              lineItems: updatedLineItems,
+              subtotal: newSubtotal,
+              totalAmount: newTotalAmount,
+              updatedAt: serverTimestamp() as unknown as Timestamp,
+            });
+          }
+        } else {
+          const invPayload = {
+            id: attemptInvoiceId,
+            invoiceNumber: `INV-${subscription.customerId.substring(0, 4).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`,
+            customerId: subscription.customerId,
+            subscriptionId: subscription.id,
+            lineItems: [newLineItem],
+            subtotal: total,
+            taxRate: 0,
+            taxAmount: 0,
+            totalAmount: total,
+            depositHeld: 0,
+            currency: "INR",
+            status: "issued",
+            billingPeriodStart: subscription.startDate || today,
+            billingPeriodEnd: subscription.endDate || today,
+            dueDate: today,
+            paidAt: null,
+            paymentId: null,
+            createdAt: serverTimestamp() as unknown as Timestamp,
+            updatedAt: serverTimestamp() as unknown as Timestamp,
+          };
+          txn.set(targetInvoiceRef, invPayload);
+        }
+
+        return {
+          actualOrderId: attemptOrderId,
+          actualInvoiceId: attemptInvoiceId,
+          isDuplicate: attemptIsDuplicate,
+        };
+      },
+    );
 
     if (!isDuplicate) {
       try {
@@ -1867,10 +1884,32 @@ class OrderService {
           const { billingService } = await import("./billingService");
           await billingService.adjustInvoiceForCancelledOrders([order], subscription, actor.uid);
         } catch (invErr: any) {
-          if (invErr?.code === "permission-denied" || invErr?.message?.includes("PERMISSION_DENIED")) {
-            throw invErr;
+          if (
+            invErr?.code === "permission-denied" ||
+            invErr?.message?.includes("PERMISSION_DENIED")
+          ) {
+            console.warn(
+              "[orderService] Invoice adjustment denied post-cancellation; logging durable recovery entry:",
+              invErr,
+            );
+            try {
+              await failureQueueRepository.logFailure(
+                subscription.customerId,
+                subscription.id,
+                "invoice_adjustment",
+                today,
+                `Deferred invoice adjustment after meal cancellation (${order.id}): ${invErr?.message || String(invErr)}`,
+                invErr?.stack,
+              );
+            } catch (fqErr) {
+              console.warn(
+                "[orderService] Failed to log invoice adjustment recovery entry:",
+                fqErr,
+              );
+            }
+          } else {
+            console.warn("[orderService] Failed to adjust invoice for cancelled meal:", invErr);
           }
-          console.warn("[orderService] Failed to adjust invoice for cancelled meal:", invErr);
         }
       }
     }
@@ -2676,10 +2715,32 @@ class OrderService {
             await billingService.adjustInvoiceForCancelledOrders(cancelledOrders, sub, actorUid);
           }
         } catch (invErr: any) {
-          if (invErr?.code === "permission-denied" || invErr?.message?.includes("PERMISSION_DENIED")) {
-            throw invErr;
+          if (
+            invErr?.code === "permission-denied" ||
+            invErr?.message?.includes("PERMISSION_DENIED")
+          ) {
+            console.warn(
+              "[orderService] Invoice adjustment denied post-skip; logging durable recovery entry:",
+              invErr,
+            );
+            try {
+              await failureQueueRepository.logFailure(
+                customerId,
+                subscriptionId,
+                "invoice_adjustment",
+                date,
+                `Deferred invoice adjustment after skip day (${cancelledOrders.map((o) => o.id).join(", ")}): ${invErr?.message || String(invErr)}`,
+                invErr?.stack,
+              );
+            } catch (fqErr) {
+              console.warn(
+                "[orderService] Failed to log invoice adjustment recovery entry:",
+                fqErr,
+              );
+            }
+          } else {
+            console.warn("[orderService] Failed to adjust invoice for skip day:", invErr);
           }
-          console.warn("[orderService] Failed to adjust invoice for skip day:", invErr);
         }
       }
     }
@@ -2901,10 +2962,32 @@ class OrderService {
             await billingService.adjustInvoiceForCancelledOrders(eligibleOrders, sub, actorUid);
           }
         } catch (invErr: any) {
-          if (invErr?.code === "permission-denied" || invErr?.message?.includes("PERMISSION_DENIED")) {
-            throw invErr;
+          if (
+            invErr?.code === "permission-denied" ||
+            invErr?.message?.includes("PERMISSION_DENIED")
+          ) {
+            console.warn(
+              "[orderService] Invoice adjustment denied post-atomic-skip; logging durable recovery entry:",
+              invErr,
+            );
+            try {
+              await failureQueueRepository.logFailure(
+                customerId,
+                subscriptionId,
+                "invoice_adjustment",
+                date,
+                `Deferred invoice adjustment after atomic skip (${eligibleOrders.map((o) => o.id).join(", ")}): ${invErr?.message || String(invErr)}`,
+                invErr?.stack,
+              );
+            } catch (fqErr) {
+              console.warn(
+                "[orderService] Failed to log invoice adjustment recovery entry:",
+                fqErr,
+              );
+            }
+          } else {
+            console.warn("[orderService] Failed to adjust invoice for atomic skip:", invErr);
           }
-          console.warn("[orderService] Failed to adjust invoice for atomic skip:", invErr);
         }
       }
     }
@@ -3328,7 +3411,10 @@ class OrderService {
       const slot = plan.mealSlots.find((s) => s.mealType === mealType);
       let option = slot?.options?.find((o) => o.id === pref.selectedOptionId);
       if (!option && slot && slot.options && slot.options.length > 0) {
-        option = slot.options[0];
+        const selectableOptions = slot.options.filter(
+          (o) => o.isActive !== false && o.isCustomerSelectable !== false,
+        );
+        option = selectableOptions[0];
       }
       if (option) optionLabel = option.label;
     }

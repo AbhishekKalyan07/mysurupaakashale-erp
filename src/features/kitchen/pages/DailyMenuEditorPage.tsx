@@ -119,7 +119,7 @@ export function DailyMenuEditorPage() {
       const dataToSave = {
         date: values.date,
         status: isEditing ? values.status : ("draft" as const),
-        ...(kitchenId ? { kitchenId } : {}),
+        ...(!isEditing && kitchenId ? { kitchenId } : {}),
         breakfast: {
           ...values.breakfast,
           items: values.breakfast.items.map((i) => i.value),

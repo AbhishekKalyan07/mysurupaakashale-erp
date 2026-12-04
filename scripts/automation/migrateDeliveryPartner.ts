@@ -11,31 +11,40 @@
  * Safe to re-run — skips subscriptions that already have a deliveryPartnerId.
  * Delete this script after the migration is complete.
  */
-import './env';
 import { enforceEmulatorGuard } from '@/shared/lib/environmentGuard.node';
-import { authenticateForAutomation } from './auth';
-import { subscriptionRepository } from '@/shared/services/firestore/subscriptionRepository';
-import { userRepository } from '@/shared/services/firestore/userRepository';
-import { where, serverTimestamp, doc, writeBatch } from 'firebase/firestore';
-import { db } from '@/shared/lib/firebase';
 import type { Timestamp } from 'firebase/firestore';
 
-const args = process.argv.slice(2);
-const confirmProd = args.includes('--confirm-production');
-const projectArg = args.find((a) => a.startsWith('--project='));
-const targetProject = projectArg ? projectArg.split('=')[1]?.trim() : '';
+async function main() {
+  const args = process.argv.slice(2);
+  const confirmProd = args.includes('--confirm-production');
+  const projectArg = args.find((a) => a.startsWith('--project='));
+  const targetProject = projectArg ? projectArg.split('=')[1]?.trim() : '';
 
-if (!confirmProd) {
-  enforceEmulatorGuard();
-} else if (!targetProject || targetProject.includes('demo') || targetProject.includes('test')) {
-  console.error('❌ BLOCKED: --confirm-production requires a valid non-test --project=<projectId>.');
-  process.exit(1);
-} else if ((process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID) !== targetProject) {
-  console.error(`❌ BLOCKED: --project=${targetProject} does not match configured project ID.`);
-  process.exit(1);
-}
+  if (!confirmProd) {
+    process.env.VITE_USE_FIREBASE_EMULATORS = 'true';
+    enforceEmulatorGuard({ requireClientEmulatorFlag: true });
+  } else if (!targetProject || targetProject.includes('demo') || targetProject.includes('test')) {
+    console.error('❌ BLOCKED: --confirm-production requires a valid non-test --project=<projectId>.');
+    process.exit(1);
+  } else if (
+    process.env.FIRESTORE_EMULATOR_HOST ||
+    process.env.FIREBASE_AUTH_EMULATOR_HOST ||
+    process.env.VITE_USE_FIREBASE_EMULATORS === 'true'
+  ) {
+    console.error('❌ BLOCKED: Unset emulator flags and host vars before running --confirm-production.');
+    process.exit(1);
+  } else if ((process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID) !== targetProject) {
+    console.error(`❌ BLOCKED: --project=${targetProject} does not match configured project ID.`);
+    process.exit(1);
+  }
 
-async function migrate() {
+  await import('./env');
+  const { authenticateForAutomation } = await import('./auth');
+  const { subscriptionRepository } = await import('@/shared/services/firestore/subscriptionRepository');
+  const { userRepository } = await import('@/shared/services/firestore/userRepository');
+  const { where, serverTimestamp, doc, writeBatch } = await import('firebase/firestore');
+  const { db } = await import('@/shared/lib/firebase');
+
   console.log('--- Delivery Partner Migration ---');
   await authenticateForAutomation();
 
@@ -128,7 +137,7 @@ async function migrate() {
   process.exit(0);
 }
 
-migrate().catch((err) => {
+main().catch((err) => {
   console.error('Migration failed:', err);
   process.exit(1);
 });

@@ -60,6 +60,12 @@ vi.mock("firebase/firestore", () => ({
       withConverter: vi.fn((converter) => ({ converter, type: "collection" })),
     })),
     where: vi.fn((field, op, val) => ({ field, op, val })),
+    getDoc: vi.fn(async () => ({ exists: () => false, data: () => undefined })),
+    writeBatch: vi.fn(() => ({
+      set: vi.fn(),
+      update: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    })),
     serverTimestamp: vi.fn(() => "2026-08-01T04:00:00.000Z"),
   }));
 
@@ -612,5 +618,109 @@ describe("Phase D.3 — removeTodayMeal Comprehensive Verification Suite", () =>
     expect(
       inMemoryOrders.get("addon_sub-1_2026-08-01_lunch_addon_paneer")?.status,
     ).toBe("scheduled");
+  });
+
+  // AA. R5.8: permission-denied during post-cancellation invoice adjustment preserves cancellation & logs recovery entry
+  it("AA. preserves committed cancellation and logs invoice_adjustment recovery entry on permission-denied", async () => {
+    (auth as any).currentUser = { uid: "staff-1", email: "staff@example.com", displayName: "Staff" };
+    vi.spyOn(orderService as any, "assertOwnership").mockResolvedValueOnce({
+      uid: "staff-1",
+      role: "delivery_partner",
+      name: "Staff",
+    });
+
+    const { billingService } = await import("../billingService");
+    const { failureQueueRepository } = await import(
+      "@/shared/services/firestore/failureQueueRepository"
+    );
+    const permErr = Object.assign(new Error("Missing or insufficient permissions (PERMISSION_DENIED)"), {
+      code: "permission-denied",
+    });
+    const adjSpy = vi
+      .spyOn(billingService, "adjustInvoiceForCancelledOrders")
+      .mockRejectedValueOnce(permErr);
+    vi.mocked(failureQueueRepository.logFailure).mockClear();
+
+    const result = await orderService.removeTodayMeal("sub-1", "lunch", TIME_LUNCH_BEFORE);
+    expect(result.success).toBe(true);
+    expect(result.cancelled).toBe(true);
+    expect(inMemoryOrders.get(lunchOrder.id)?.status).toBe("cancelled");
+    expect(adjSpy).toHaveBeenCalledTimes(1);
+    expect(failureQueueRepository.logFailure).toHaveBeenCalledWith(
+      "cust-1",
+      "sub-1",
+      "invoice_adjustment",
+      TODAY,
+      expect.stringContaining("Deferred invoice adjustment"),
+      expect.anything(),
+    );
+
+    // Even if failureQueueRepository.logFailure also rejects with permission-denied, committed cancellation is preserved
+    inMemoryOrders.set(dinnerOrder.id, { ...dinnerOrder, status: "scheduled" });
+    vi.spyOn(orderService as any, "assertOwnership").mockResolvedValueOnce({
+      uid: "staff-1",
+      role: "delivery_partner",
+      name: "Staff",
+    });
+    adjSpy.mockRejectedValueOnce(permErr);
+    vi.mocked(failureQueueRepository.logFailure).mockRejectedValueOnce(permErr);
+
+    const dinnerResult = await orderService.removeTodayMeal("sub-1", "dinner", TIME_DINNER_BEFORE);
+    expect(dinnerResult.success).toBe(true);
+    expect(dinnerResult.cancelled).toBe(true);
+    expect(inMemoryOrders.get(dinnerOrder.id)?.status).toBe("cancelled");
+    adjSpy.mockRestore();
+  });
+
+  it("AB. skipSubscriptionDay preserves committed skip cancellation when adjustInvoiceForCancelledOrders hits permission-denied", async () => {
+    (auth as any).currentUser = { uid: "staff-1", email: "staff@example.com", displayName: "Staff" };
+
+    const { writeBatch, getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+    const batchCommit = vi.fn().mockResolvedValue(undefined);
+    const batchUpdate = vi.fn((ref: any, data: any) => {
+      const existing = inMemoryOrders.get(ref.id);
+      if (existing) inMemoryOrders.set(ref.id, { ...existing, ...data });
+    });
+    (writeBatch as any).mockReturnValue({
+      set: vi.fn(),
+      update: batchUpdate,
+      commit: batchCommit,
+    });
+
+    const { billingService } = await import("../billingService");
+    const { failureQueueRepository } = await import(
+      "@/shared/services/firestore/failureQueueRepository"
+    );
+    const permErr = Object.assign(new Error("PERMISSION_DENIED"), {
+      code: "permission-denied",
+    });
+    const adjSpy = vi
+      .spyOn(billingService, "adjustInvoiceForCancelledOrders")
+      .mockRejectedValueOnce(permErr);
+    vi.mocked(failureQueueRepository.logFailure).mockClear();
+
+    const skipRes = await orderService.skipSubscriptionDay(
+      "sub-1",
+      "cust-1",
+      TODAY,
+      ["lunch"],
+      "Skipping",
+      TIME_LUNCH_BEFORE,
+    );
+
+    expect(skipRes.success).toBe(true);
+    expect(skipRes.cancelledCount).toBe(1);
+    expect(batchCommit).toHaveBeenCalledTimes(1);
+    expect(inMemoryOrders.get(lunchOrder.id)?.status).toBe("cancelled");
+    expect(failureQueueRepository.logFailure).toHaveBeenCalledWith(
+      "cust-1",
+      "sub-1",
+      "invoice_adjustment",
+      TODAY,
+      expect.stringContaining("Deferred invoice adjustment"),
+      expect.anything(),
+    );
+    adjSpy.mockRestore();
   });
 });

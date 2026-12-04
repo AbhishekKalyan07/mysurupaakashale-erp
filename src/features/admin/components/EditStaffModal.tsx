@@ -19,18 +19,28 @@ import {
   ROLE_LABELS,
 } from "@/shared/constants/roles";
 
-const staffSchema = z.object({
-  fullName: z.string().min(2, "Name is required"),
-  phone: z.string().min(10, "Phone is required (e.g. +919876543210)"),
-  email: z.string().email("Invalid email address"),
-  role: z.enum(STAFF_ROLES as [string, ...string[]]),
-  kitchenId: z.string().optional(),
-  vehicleType: z.enum(["bike", "bicycle", "on_foot", "other"]).optional(),
-  zoneIds: z.array(z.string()).optional(),
-  shifts: z.array(z.string()).optional(),
-  basicSalary: z.coerce.number().min(0, "Base salary must be >= 0"),
-  overtimeRate: z.coerce.number().min(0, "Overtime rate must be >= 0"),
-});
+const staffSchema = z
+  .object({
+    fullName: z.string().min(2, "Name is required"),
+    phone: z.string().min(10, "Phone is required (e.g. +919876543210)"),
+    email: z.string().email("Invalid email address"),
+    role: z.enum(STAFF_ROLES as [string, ...string[]]),
+    kitchenId: z.string().optional(),
+    vehicleType: z.enum(["bike", "bicycle", "on_foot", "other"]).optional(),
+    zoneIds: z.array(z.string()).optional(),
+    shifts: z.array(z.string()).optional(),
+    basicSalary: z.coerce.number().min(0, "Base salary must be >= 0"),
+    overtimeRate: z.coerce.number().min(0, "Overtime rate must be >= 0"),
+  })
+  .superRefine((data, ctx) => {
+    if (data.role === "kitchen" && !data.kitchenId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Kitchen Assignment ID is required for kitchen staff",
+        path: ["kitchenId"],
+      });
+    }
+  });
 
 type StaffForm = z.infer<typeof staffSchema>;
 
@@ -67,7 +77,7 @@ export function EditStaffModal({ user, onClose }: Props) {
       phone: user.phone,
       email: user.email,
       role: user.role as any,
-      kitchenId: user.role === "kitchen" ? user.kitchenId : "",
+      kitchenId: user.role === "kitchen" ? user.kitchenId ?? "" : "",
       vehicleType: user.role === "delivery_partner" ? user.vehicleType : "bike",
       zoneIds: user.role === "delivery_partner" ? user.zoneIds || [] : [],
       shifts:
@@ -97,8 +107,8 @@ export function EditStaffModal({ user, onClose }: Props) {
         role: safeRole,
       };
 
-      if (data.role === "kitchen" && data.kitchenId) {
-        payload.kitchenId = data.kitchenId;
+      if (safeRole === "kitchen" && data.kitchenId?.trim()) {
+        payload.kitchenId = data.kitchenId.trim();
       }
 
       if (data.role === "delivery_partner") {
@@ -267,13 +277,18 @@ export function EditStaffModal({ user, onClose }: Props) {
             {currentRole === "kitchen" && (
               <div className="space-y-1 bg-rice-50 p-4 rounded-lg border border-rice-200">
                 <label className="text-sm font-medium text-ink-700">
-                  Kitchen Assignment ID
+                  Kitchen Assignment ID *
                 </label>
                 <input
                   {...register("kitchenId")}
                   placeholder="e.g. KITCHEN_CENTRAL"
                   className="w-full h-10 px-3 rounded-lg border border-rice-300 focus:ring-2 focus:ring-leaf-600 font-data"
                 />
+                {errors.kitchenId && (
+                  <p className="text-xs text-danger">
+                    {errors.kitchenId.message}
+                  </p>
+                )}
               </div>
             )}
 

@@ -11,6 +11,8 @@ import {
   isAuthTransactionPending,
   subscribeAuthTransaction,
 } from "../services/authService";
+import * as authServiceModule from "../services/authService";
+import type { AuthTransactionKind } from "../services/authService";
 import type { AuthContextValue, AuthStatus } from "../types/auth.types";
 import { AuthContext } from "./authContextInstance";
 
@@ -77,8 +79,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const deferredAuthEventRef = useRef<{
     deferred: boolean;
     user: FirebaseUser | null;
-  }>({ deferred: false, user: null });
+    waitingForTxIds: Set<number> | null;
+  }>({ deferred: false, user: null, waitingForTxIds: null });
   const authTransitionGenRef = useRef<number>(0);
+  const activePersistenceClearRef = useRef<Promise<boolean> | null>(null);
   const isAwaitingProfileRef = useRef<boolean>(false);
 
   // 0. Handle Google Sign-In Redirects (PWA/Mobile)
@@ -125,6 +129,35 @@ export function AuthProvider({ children }: AuthProviderProps) {
       } catch {}
     };
 
+    const runPersistenceCleanup = (): Promise<boolean> => {
+      if (typeof clearFirestorePersistence !== "function") {
+        return Promise.resolve(false);
+      }
+      const clearPromise = Promise.resolve(clearFirestorePersistence()).finally(
+        () => {
+          if (activePersistenceClearRef.current === clearPromise) {
+            activePersistenceClearRef.current = null;
+          }
+        },
+      );
+      activePersistenceClearRef.current = clearPromise;
+      return clearPromise;
+    };
+
+    const awaitPendingFirestoreReady = async (): Promise<void> => {
+      if (activePersistenceClearRef.current) {
+        await activePersistenceClearRef.current;
+      }
+      try {
+        const firebaseMod = await import("@/shared/lib/firebase");
+        if (typeof firebaseMod.waitForFirestoreReady === "function") {
+          await firebaseMod.waitForFirestoreReady();
+        }
+      } catch {
+        // Ignore when mocked without waitForFirestoreReady
+      }
+    };
+
     const processAuthUser = (user: FirebaseUser | null) => {
       const transitionGen = ++authTransitionGenRef.current;
       const previousUid = prevUidRef.current;
@@ -145,7 +178,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setStatus("unauthenticated");
 
         if (hadActiveUser && typeof clearFirestorePersistence === "function") {
-          void clearFirestorePersistence().then((wasTerminated) => {
+          void runPersistenceCleanup().then((wasTerminated) => {
             if (
               authTransitionGenRef.current !== transitionGen ||
               latestAuthUserRef.current !== null
@@ -173,51 +206,88 @@ export function AuthProvider({ children }: AuthProviderProps) {
         return;
       }
 
-      if (previousUid && previousUid !== user.uid) {
-        setProfile(null);
-        setRole(null);
-        roleRef.current = null;
-        clearSessionCaches();
-        if (typeof clearFirestorePersistence === "function") {
-          void clearFirestorePersistence().then((wasTerminated) => {
-            if (
-              authTransitionGenRef.current !== transitionGen ||
-              latestAuthUserRef.current?.uid !== user.uid
-            ) {
-              return;
-            }
-            if (wasTerminated && typeof window !== "undefined") {
-              window.location.reload();
-            }
-          });
+      const finishSignInTransition = () => {
+        if (
+          authTransitionGenRef.current !== transitionGen ||
+          latestAuthUserRef.current?.uid !== user.uid
+        ) {
+          return;
         }
-      }
+        prevUidRef.current = user.uid;
+        setFirebaseUser(user);
+        try {
+          localStorage.setItem("last_active_uid", user.uid);
+        } catch {}
 
-      prevUidRef.current = user.uid;
-      setFirebaseUser(user);
-      try {
-        localStorage.setItem("last_active_uid", user.uid);
-      } catch {}
-
-      // SWR Cache Hydration: check if we have a cached authoritative role for this user
-      let cachedRole: Role | null = null;
-      try {
-        const cached = localStorage.getItem(`auth_cache_${user.uid}`);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed && parsed.uid === user.uid && isRole(parsed.role)) {
-            cachedRole = parsed.role;
+        // SWR Cache Hydration: check if we have a cached authoritative role for this user
+        let cachedRole: Role | null = null;
+        try {
+          const cached = localStorage.getItem(`auth_cache_${user.uid}`);
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            if (parsed && parsed.uid === user.uid && isRole(parsed.role)) {
+              cachedRole = parsed.role;
+            }
           }
-        }
-      } catch {}
+        } catch {}
 
-      if (cachedRole) {
-        setRole(cachedRole);
-        setStatus("authenticated");
-      } else {
-        // Wait for authoritative profile from Firestore before switching to authenticated
+        if (cachedRole) {
+          setRole(cachedRole);
+          setStatus("authenticated");
+        } else {
+          // Wait for authoritative profile from Firestore before switching to authenticated
+          setStatus("loading");
+        }
+      };
+
+      const isUidSwitch = Boolean(previousUid && previousUid !== user.uid);
+      const hasPendingCleanup = activePersistenceClearRef.current !== null;
+
+      if (isUidSwitch || hasPendingCleanup) {
+        if (isUidSwitch) {
+          setFirebaseUser(null);
+          setProfile(null);
+          setRole(null);
+          roleRef.current = null;
+          clearSessionCaches();
+          prevUidRef.current = null;
+        }
         setStatus("loading");
+
+        const cleanupStep = isUidSwitch
+          ? runPersistenceCleanup()
+          : awaitPendingFirestoreReady().then(() => false);
+
+        void cleanupStep.then(async (wasTerminated) => {
+          await awaitPendingFirestoreReady();
+          if (
+            authTransitionGenRef.current !== transitionGen ||
+            latestAuthUserRef.current?.uid !== user.uid
+          ) {
+            return;
+          }
+          if (isUidSwitch && wasTerminated && typeof window !== "undefined") {
+            window.location.reload();
+          }
+          finishSignInTransition();
+        });
+        return;
       }
+
+      finishSignInTransition();
+    };
+
+    const getExpectedTxKind = (
+      user: FirebaseUser,
+    ): AuthTransactionKind | undefined => {
+      const providers = Array.isArray(user.providerData)
+        ? user.providerData.map((p) => p?.providerId).filter(Boolean)
+        : [];
+      const hasGoogle = providers.includes("google.com");
+      const hasPassword = providers.includes("password");
+      if (hasPassword && !hasGoogle) return "email";
+      if (hasGoogle && !hasPassword) return "google";
+      return undefined;
     };
 
     const unsubscribeAuth = onAuthStateChanged(
@@ -239,16 +309,42 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
         // Defer profile resolution while signUpCustomer / Google sign-in is still
         // completing Firestore profile & phone-uniqueness verification.
-        if (
-          user &&
-          typeof isAuthTransactionPending === "function" &&
-          isAuthTransactionPending()
-        ) {
-          deferredAuthEventRef.current = { deferred: true, user };
-          return;
+        if (user) {
+          const getTxIdsFn = Object.keys(authServiceModule).includes(
+            "getPendingAuthTransactionIds",
+          )
+            ? ((authServiceModule as any).getPendingAuthTransactionIds as
+                | ((kind?: AuthTransactionKind) => number[])
+                | undefined)
+            : undefined;
+          if (typeof getTxIdsFn === "function") {
+            const matchingIds = getTxIdsFn(getExpectedTxKind(user));
+            if (matchingIds.length > 0) {
+              deferredAuthEventRef.current = {
+                deferred: true,
+                user,
+                waitingForTxIds: new Set(matchingIds),
+              };
+              return;
+            }
+          } else if (
+            typeof isAuthTransactionPending === "function" &&
+            isAuthTransactionPending()
+          ) {
+            deferredAuthEventRef.current = {
+              deferred: true,
+              user,
+              waitingForTxIds: null,
+            };
+            return;
+          }
         }
 
-        deferredAuthEventRef.current = { deferred: false, user: null };
+        deferredAuthEventRef.current = {
+          deferred: false,
+          user: null,
+          waitingForTxIds: null,
+        };
         processAuthUser(user);
       },
       (err) => {
@@ -261,15 +357,35 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const unsubscribeTx =
       typeof subscribeAuthTransaction === "function"
         ? subscribeAuthTransaction(() => {
-            if (
+            if (!deferredAuthEventRef.current.deferred) return;
+            const { user: deferredUser, waitingForTxIds } =
+              deferredAuthEventRef.current;
+            const getTxIdsFn = Object.keys(authServiceModule).includes(
+              "getPendingAuthTransactionIds",
+            )
+              ? ((authServiceModule as any).getPendingAuthTransactionIds as
+                  | ((kind?: AuthTransactionKind) => number[])
+                  | undefined)
+              : undefined;
+            if (waitingForTxIds && typeof getTxIdsFn === "function") {
+              const activeIds = new Set(getTxIdsFn());
+              for (const id of waitingForTxIds) {
+                if (activeIds.has(id)) {
+                  return;
+                }
+              }
+            } else if (
               typeof isAuthTransactionPending === "function" &&
-              !isAuthTransactionPending() &&
-              deferredAuthEventRef.current.deferred
+              isAuthTransactionPending()
             ) {
-              const deferredUser = deferredAuthEventRef.current.user;
-              deferredAuthEventRef.current = { deferred: false, user: null };
-              processAuthUser(deferredUser);
+              return;
             }
+            deferredAuthEventRef.current = {
+              deferred: false,
+              user: null,
+              waitingForTxIds: null,
+            };
+            processAuthUser(deferredUser);
           })
         : () => {};
 
@@ -383,33 +499,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
           if (
             !data.displayId &&
             data.role === "customer" &&
-            !backfillingDisplayIdRef.current.has(uid)
+            !backfillingDisplayIdRef.current.has(uid) &&
+            typeof userRepository.assignMissingCustomerDisplayId === "function"
           ) {
-            if (typeof userRepository.assignMissingCustomerDisplayId === "function") {
-              backfillingDisplayIdRef.current.add(uid);
-              userRepository
-                .assignMissingCustomerDisplayId(uid)
-                .catch((err) => {
-                  backfillingDisplayIdRef.current.delete(uid);
-                  console.error("[auth] Failed to backfill displayId for user:", err);
-                });
-            } else if (
-              typeof userRepository.generateNextDisplayId === "function" &&
-              typeof userRepository.update === "function"
-            ) {
-              backfillingDisplayIdRef.current.add(uid);
-              userRepository
-                .generateNextDisplayId(data.role, data.fullName)
-                .then(async (newDisplayId) => {
-                  await userRepository.update(uid, {
-                    displayId: newDisplayId,
-                  } as any);
-                })
-                .catch((err) => {
-                  backfillingDisplayIdRef.current.delete(uid);
-                  console.error("[auth] Failed to backfill displayId for user:", err);
-                });
-            }
+            backfillingDisplayIdRef.current.add(uid);
+            userRepository
+              .assignMissingCustomerDisplayId(uid)
+              .catch((err) => {
+                backfillingDisplayIdRef.current.delete(uid);
+                console.error("[auth] Failed to backfill displayId for user:", err);
+              });
           }
 
           if (!isRole(data.role)) {
@@ -451,8 +550,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         isAwaitingProfileRef.current = false;
         if (timeoutId) clearTimeout(timeoutId);
         console.error("[auth] Failed to subscribe to user profile:", err);
-        setError("Could not load your profile.");
         setStatus("unauthenticated");
+        abortWithPreservedError("Could not load your profile.");
       },
     );
     return () => {

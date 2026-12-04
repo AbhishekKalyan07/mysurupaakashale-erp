@@ -1271,6 +1271,72 @@ describe("orderService", () => {
       expect(order.price).toBe(150); // Since 150 * 1 / 1
       expect(workloadMap.get("p1")).toBe(1);
     });
+
+    it("R4.14: buildOrderSnapshot filters fallback slot.options by isActive !== false && isCustomerSelectable !== false", () => {
+      const sub = {
+        id: "sub-opt-filter",
+        customerId: "cust123",
+        planId: "plan-filter",
+        planTier: "regular",
+        quantity: 1,
+        pricePerDaySnapshot: 150,
+        pricingMatrixSnapshot: { lunch: 150 },
+        mealPreferences: [{ mealType: "lunch", selectedOptionId: null }],
+      } as any;
+
+      const pref = { mealType: "lunch", selectedOptionId: null } as any;
+      const customerMap = new Map([
+        [
+          "cust123",
+          {
+            id: "cust123",
+            fullName: "Jane Doe",
+            phone: "1234567890",
+            addresses: [
+              { id: "addr1", line1: "123 Main St", city: "Mysuru", pincode: "570001" },
+            ],
+            defaultAddressId: "addr1",
+          },
+        ],
+      ]);
+      const partnerMap = new Map();
+      const zoneMap = new Map([
+        ["zone1", { id: "zone1", name: "North", kitchenId: "k1" }],
+      ]);
+      const mealPlans = [
+        {
+          id: "plan-filter",
+          name: "Filtered Plan",
+          mealSlots: [
+            {
+              mealType: "lunch",
+              isCustomerSelectable: true,
+              options: [
+                { id: "opt-inactive", label: "Retired Thali", isActive: false, isCustomerSelectable: true },
+                { id: "opt-hidden", label: "Internal Thali", isActive: true, isCustomerSelectable: false },
+                { id: "opt-active", label: "Active Selectable Thali", isActive: true, isCustomerSelectable: true },
+              ],
+            },
+          ],
+        },
+      ] as any[];
+
+      const order = (orderService as any).buildOrderSnapshot(
+        sub,
+        pref,
+        "lunch",
+        "2026-08-01",
+        customerMap,
+        partnerMap,
+        zoneMap,
+        [],
+        [{ id: "zone1", pincodes: ["570001"], kitchenId: "k1" }] as any[],
+        mealPlans,
+        new Map(),
+      );
+
+      expect(order.mealName).toBe("Active Selectable Thali");
+    });
   });
 
   describe("generateOrdersForSubscription", () => {

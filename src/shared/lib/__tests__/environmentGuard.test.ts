@@ -163,4 +163,27 @@ describe('enforceEmulatorGuard', () => {
     expect(() => enforceEmulatorGuard()).toThrow('process.exit(1) called by guard');
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
+
+  // ── L: opt-in requireClientEmulatorFlag blocks when VITE_USE_FIREBASE_EMULATORS !== "true" ──
+  it('L: blocks when requireClientEmulatorFlag is true and VITE_USE_FIREBASE_EMULATORS is unset', () => {
+    restore = patchEnv({
+      ...SAFE_ENV,
+      VITE_USE_FIREBASE_EMULATORS: undefined,
+    });
+    expect(() =>
+      enforceEmulatorGuard({ requireClientEmulatorFlag: true })
+    ).toThrow('process.exit(1) called by guard');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  // ── M: opt-in requireClientEmulatorFlag passes when VITE_USE_FIREBASE_EMULATORS === "true" ──
+  it('M: passes when requireClientEmulatorFlag is true and VITE_USE_FIREBASE_EMULATORS is "true"', () => {
+    restore = patchEnv({
+      ...SAFE_ENV,
+      VITE_USE_FIREBASE_EMULATORS: 'true',
+    });
+    expect(() =>
+      enforceEmulatorGuard({ requireClientEmulatorFlag: true })
+    ).not.toThrow();
+  });
 });

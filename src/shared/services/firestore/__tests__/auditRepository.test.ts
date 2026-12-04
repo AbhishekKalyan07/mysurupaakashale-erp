@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { auditRepository } from "../auditRepository";
-import { addDoc, getDocs } from "firebase/firestore";
+import { addDoc, getDoc, getDocs } from "firebase/firestore";
 
 describe("auditRepository", () => {
   beforeEach(() => {
@@ -51,6 +51,133 @@ describe("auditRepository", () => {
           details: null,
         }),
       );
+    });
+
+    it("preserves 'system' role when caller established 'system' and profile lookup returns undefined (R5.15)", async () => {
+      vi.mocked(getDoc).mockResolvedValueOnce(undefined as any);
+      vi.mocked(addDoc).mockResolvedValueOnce({ id: "doc-sys-1" } as any);
+
+      await auditRepository.logAction(
+        "orders_generated",
+        "system",
+        "system",
+        "System Auto-Generator",
+        "run-1",
+        "system",
+      );
+
+      expect(addDoc).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          performedBy: "test-user",
+          performedByRole: "system",
+        }),
+      );
+    });
+
+    it("preserves 'system' role when profile lookup throws (R5.15)", async () => {
+      vi.mocked(getDoc).mockRejectedValueOnce(new Error("network failure"));
+      vi.mocked(addDoc).mockResolvedValueOnce({ id: "doc-sys-2" } as any);
+
+      await auditRepository.logAction(
+        "orders_generated",
+        "system",
+        "system",
+        "System Auto-Generator",
+        "run-2",
+        "system",
+      );
+
+      expect(addDoc).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          performedBy: "test-user",
+          performedByRole: "system",
+        }),
+      );
+    });
+
+    it("upgrades 'system' role to profile's actual role when lookup succeeds (R5.15)", async () => {
+      vi.mocked(getDoc).mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ role: "admin" }),
+      } as any);
+      vi.mocked(addDoc).mockResolvedValueOnce({ id: "doc-sys-3" } as any);
+
+      await auditRepository.logAction(
+        "orders_generated",
+        "system",
+        "system",
+        "System Auto-Generator",
+        "run-3",
+        "system",
+      );
+
+      expect(addDoc).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          performedBy: "test-user",
+          performedByRole: "admin",
+        }),
+      );
+    });
+
+    it("resolves empty actorRole from profile when available (R5.15)", async () => {
+      vi.mocked(getDoc).mockResolvedValueOnce({
+        exists: () => true,
+        data: () => ({ role: "accounts" }),
+      } as any);
+      vi.mocked(addDoc).mockResolvedValueOnce({ id: "doc-acct-1" } as any);
+
+      await auditRepository.logAction(
+        "invoice_updated",
+        "test-user",
+        "",
+        "Accounts User",
+        "inv-1",
+        "invoice",
+      );
+
+      expect(addDoc).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          performedBy: "test-user",
+          performedByRole: "accounts",
+        }),
+      );
+    });
+
+    it("throws instead of defaulting to 'customer' when non-system actorRole cannot be resolved (R5.15)", async () => {
+      vi.mocked(getDoc).mockResolvedValueOnce({
+        exists: () => false,
+        data: () => undefined,
+      } as any);
+
+      await expect(
+        auditRepository.logAction(
+          "invoice_updated",
+          "test-user",
+          "",
+          "Unknown Actor",
+          "inv-2",
+          "invoice",
+        ),
+      ).rejects.toThrow("Failed to resolve actor role");
+
+      expect(addDoc).not.toHaveBeenCalled();
+
+      vi.mocked(getDoc).mockRejectedValueOnce(new Error("permission-denied"));
+      await expect(
+        auditRepository.logAction(
+          "invoice_updated",
+          "test-user",
+          "",
+          "Unknown Actor",
+          "inv-3",
+          "invoice",
+        ),
+      ).rejects.toThrow("permission-denied");
+      expect(addDoc).not.toHaveBeenCalled();
     });
   });
 

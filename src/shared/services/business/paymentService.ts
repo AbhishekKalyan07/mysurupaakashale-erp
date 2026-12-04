@@ -105,29 +105,94 @@ class PaymentService {
         }
       }
 
-    const paymentId = await paymentRepository.create({
-      subscriptionId: input.subscriptionId,
-      invoiceId: input.invoiceId ?? null,
-      customerId,
-      customerName,
-      customerDisplayId: customerDisplayId ?? null,
-      amount: input.amount,
-      currency: "INR",
-      purpose: input.purpose || "usage",
-      paymentMethod: input.paymentMethod,
-      referenceNumber: input.referenceNumber,
-      paymentDate: input.paymentDate || getTodayInTimezone(),
-      screenshotUrl: input.screenshotUrl ?? null,
-      billingMonth,
-      status: "pending",
-      verificationDate: null,
-      verifiedBy: null,
-      verificationNotes: null,
-      createdAt:
-        serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
-      updatedAt:
-        serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
-    });
+      let paymentId: string;
+      if (input.invoiceId) {
+        const targetInvoiceId = input.invoiceId;
+        paymentId = await runTransaction(db, async (txn) => {
+          const candidatePaymentId = crypto.randomUUID();
+          const lockRef = doc(db, "paymentLocks", targetInvoiceId);
+          const invRef = doc(db, "invoices", targetInvoiceId);
+          const paymentRef = doc(db, "payments", candidatePaymentId);
+
+          const lockSnap = await txn.get(lockRef);
+          if (lockSnap.exists()) {
+            throw new Error(
+              "A pending payment for this invoice is already awaiting verification.",
+            );
+          }
+
+          const invSnap = await txn.get(invRef);
+          if (invSnap.exists()) {
+            const invData = invSnap.data() as any;
+            if (invData.customerId && invData.customerId !== customerId) {
+              throw new Error(
+                "Payment invoice does not belong to this customer.",
+              );
+            }
+            if (invData.status === "void") {
+              throw new Error("Cannot submit payment against a voided invoice.");
+            }
+          }
+
+          txn.set(lockRef, {
+            customerId,
+            invoiceId: targetInvoiceId,
+            paymentId: candidatePaymentId,
+            status: "pending",
+            createdAt: serverTimestamp() as unknown as Timestamp,
+            updatedAt: serverTimestamp() as unknown as Timestamp,
+          });
+
+          txn.set(paymentRef, {
+            id: candidatePaymentId,
+            subscriptionId: input.subscriptionId,
+            invoiceId: targetInvoiceId,
+            customerId,
+            customerName,
+            customerDisplayId: customerDisplayId ?? null,
+            amount: input.amount,
+            currency: "INR",
+            purpose: input.purpose || "usage",
+            paymentMethod: input.paymentMethod,
+            referenceNumber: input.referenceNumber,
+            paymentDate: input.paymentDate || getTodayInTimezone(),
+            screenshotUrl: input.screenshotUrl ?? null,
+            billingMonth,
+            status: "pending",
+            verificationDate: null,
+            verifiedBy: null,
+            verificationNotes: null,
+            createdAt: serverTimestamp() as unknown as Timestamp,
+            updatedAt: serverTimestamp() as unknown as Timestamp,
+          });
+
+          return candidatePaymentId;
+        });
+      } else {
+        paymentId = await paymentRepository.create({
+          subscriptionId: input.subscriptionId,
+          invoiceId: null,
+          customerId,
+          customerName,
+          customerDisplayId: customerDisplayId ?? null,
+          amount: input.amount,
+          currency: "INR",
+          purpose: input.purpose || "usage",
+          paymentMethod: input.paymentMethod,
+          referenceNumber: input.referenceNumber,
+          paymentDate: input.paymentDate || getTodayInTimezone(),
+          screenshotUrl: input.screenshotUrl ?? null,
+          billingMonth,
+          status: "pending",
+          verificationDate: null,
+          verifiedBy: null,
+          verificationNotes: null,
+          createdAt:
+            serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
+          updatedAt:
+            serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
+        });
+      }
 
     const displayName = customerDisplayId
       ? `${customerName} (${customerDisplayId})`
@@ -264,7 +329,49 @@ class PaymentService {
             targetInvoiceId = prePayment.invoiceId;
           }
         }
+
+        if (targetInvoiceId) {
+          try {
+            const { billingService } = await import("./billingService");
+            await billingService.reconcileCancelledOrdersForIssuedInvoices({
+              customerId: prePayment.customerId,
+              subscriptionId:
+                prePayment.subscriptionId &&
+                prePayment.subscriptionId !== "manual"
+                  ? prePayment.subscriptionId
+                  : undefined,
+              invoiceId: targetInvoiceId,
+              actorUid: adminUid,
+            });
+          } catch (reconcileErr) {
+            console.warn(
+              "[PaymentService] Pre-approval cancellation reconciliation skipped/failed:",
+              reconcileErr,
+            );
+          }
+        }
       } else {
+        // Reconcile any customer-cancelled meals on issued invoices before picking open candidates
+        if (prePayment.customerId) {
+          try {
+            const { billingService } = await import("./billingService");
+            await billingService.reconcileCancelledOrdersForIssuedInvoices({
+              customerId: prePayment.customerId,
+              subscriptionId:
+                prePayment.subscriptionId &&
+                prePayment.subscriptionId !== "manual"
+                  ? prePayment.subscriptionId
+                  : undefined,
+              actorUid: adminUid,
+            });
+          } catch (reconcileErr) {
+            console.warn(
+              "[PaymentService] Pre-approval cancellation reconciliation skipped/failed:",
+              reconcileErr,
+            );
+          }
+        }
+
         // Preference 2: Unambiguous fallback matching (only if not explicit and exactly 1 candidate matches)
         try {
           const customerInvoices =
@@ -362,6 +469,10 @@ class PaymentService {
           serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
         verificationNotes: notes ?? null,
       });
+
+      if (payment.invoiceId && typeof t.delete === "function") {
+        t.delete(doc(db, "paymentLocks", payment.invoiceId));
+      }
 
       const subUpdates: Record<string, any> = {
         latestPaymentId: paymentId,
@@ -696,6 +807,10 @@ class PaymentService {
         updatedAt:
           serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
       });
+
+      if (payment.invoiceId && typeof t.delete === "function") {
+        t.delete(doc(db, "paymentLocks", payment.invoiceId));
+      }
     });
 
     try {
