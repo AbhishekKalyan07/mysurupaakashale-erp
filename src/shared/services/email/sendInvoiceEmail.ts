@@ -20,12 +20,14 @@ export interface InvoiceEmailPayload {
  * Sends an invoice email to the customer via EmailJS.
  *
  * Setup required:
- *  1. Create a free account at https://emailjs.com
+ *  1. Create an account at https://emailjs.com (paid tier required for variable PDF attachments)
  *  2. Add a Gmail (or any) email service
  *  3. Create a template with these variables:
  *       {{to_name}}, {{to_email}}, {{plan_name}}, {{billing_month}},
  *       {{total_amount}}, {{invoice_number}}, {{payment_method}}
- *  4. Set in .env:
+ *  4. In the template's Attachments tab, add a Variable Attachment named
+ *       `pdf_attachment` (MIME type `application/pdf`)
+ *  5. Set in .env:
  *       VITE_EMAILJS_SERVICE_ID=service_xxxxx
  *       VITE_EMAILJS_TEMPLATE_ID=template_xxxxx
  *       VITE_EMAILJS_PUBLIC_KEY=xxxxxxxxxxxxxx

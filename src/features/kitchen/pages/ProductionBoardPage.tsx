@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { ChefHat, Printer, RefreshCw } from "lucide-react";
+import { ChefHat, Contrast, Printer, RefreshCw } from "lucide-react";
 import { DashboardCardsSkeleton } from "@/shared/components/feedback/SkeletonLoader";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { APP_CONFIG } from "@/shared/config/appConfig";
@@ -22,6 +22,13 @@ import { PackingList } from "@/features/kitchen/components/PackingList";
 import { PrintPackingSheet } from "@/features/kitchen/components/PrintPackingSheet";
 export function ProductionBoardPage() {
   const today = getTodayIST();
+  const [highContrast, setHighContrast] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("kitchen_high_contrast") === "true";
+    } catch {
+      return false;
+    }
+  });
 
   const {
     orders,
@@ -91,7 +98,7 @@ export function ProductionBoardPage() {
   }).format(new Date(`${today}T00:00:00+05:30`));
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 relative">
+    <div className={`max-w-7xl mx-auto px-4 py-6 space-y-6 relative ${highContrast ? "contrast-125" : ""}`}>
       {/* ── Print Overlay ── */}
       <PrintPackingSheet date={displayDate} rows={printRows} />
 
@@ -128,6 +135,23 @@ export function ProductionBoardPage() {
             className="flex items-center gap-2 min-h-[44px]"
           >
             <Printer size={16} /> Print Packing Sheet
+          </Button>
+          <Button
+            variant={highContrast ? "primary" : "secondary"}
+            onClick={() => {
+              const next = !highContrast;
+              setHighContrast(next);
+              try {
+                localStorage.setItem("kitchen_high_contrast", String(next));
+              } catch {
+                // Ignore storage errors
+              }
+            }}
+            aria-pressed={highContrast}
+            className="flex items-center gap-2 min-h-[44px]"
+          >
+            <Contrast size={16} />
+            <span>High Contrast</span>
           </Button>
         </div>
       </div>

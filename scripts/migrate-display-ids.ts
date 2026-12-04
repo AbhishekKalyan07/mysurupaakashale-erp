@@ -3,23 +3,49 @@ import { getFirestore } from 'firebase-admin/firestore';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import * as fs from 'fs';
+import { enforceEmulatorGuard } from '../src/shared/lib/environmentGuard.node';
 
 // Load environment variables (ensure FIREBASE_SERVICE_ACCOUNT_KEY path is set)
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
-const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_KEY || path.resolve(__dirname, '../service-account.json');
+const args = process.argv.slice(2);
+const confirmProd = args.includes('--confirm-production');
+const projectArg = args.find((a) => a.startsWith('--project='));
+const targetProject = projectArg ? projectArg.split('=')[1]?.trim() : '';
 
-if (!fs.existsSync(serviceAccountPath)) {
-  console.error(`Service account file not found at ${serviceAccountPath}`);
-  console.error(`Please download it from Firebase Console and place it at the root as service-account.json`);
-  process.exit(1);
+if (!confirmProd) {
+  enforceEmulatorGuard();
+  initializeApp({
+    projectId: process.env.VITE_FIREBASE_PROJECT_ID || 'demo-test',
+  });
+} else {
+  if (!targetProject || targetProject.includes('demo') || targetProject.includes('test')) {
+    console.error('❌ BLOCKED: --confirm-production requires a valid non-test --project=<projectId>.');
+    process.exit(1);
+  }
+  if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+    console.error('❌ BLOCKED: Unset FIRESTORE_EMULATOR_HOST and FIREBASE_AUTH_EMULATOR_HOST before running --confirm-production.');
+    process.exit(1);
+  }
+  const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_KEY || path.resolve(__dirname, '../service-account.json');
+
+  if (!fs.existsSync(serviceAccountPath)) {
+    console.error(`Service account file not found at ${serviceAccountPath}`);
+    console.error(`Please download it from Firebase Console and place it at the root as service-account.json`);
+    process.exit(1);
+  }
+
+  const serviceAccount = require(serviceAccountPath);
+  if (serviceAccount.project_id && serviceAccount.project_id !== targetProject) {
+    console.error(`❌ BLOCKED: Service account project_id "${serviceAccount.project_id}" != --project=${targetProject}`);
+    process.exit(1);
+  }
+
+  initializeApp({
+    credential: cert(serviceAccount),
+    projectId: targetProject,
+  });
 }
-
-const serviceAccount = require(serviceAccountPath);
-
-initializeApp({
-  credential: cert(serviceAccount)
-});
 
 const db = getFirestore();
 

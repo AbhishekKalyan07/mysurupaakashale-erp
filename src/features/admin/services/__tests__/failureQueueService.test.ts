@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { failureQueueService } from "../failureQueueService";
 import { failureQueueRepository } from "@/shared/services/firestore/failureQueueRepository";
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
+import { orderRepository } from "@/shared/services/firestore/orderRepository";
 import { orderService } from "@/shared/services/business/orderService";
+import { billingService } from "@/shared/services/business/billingService";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 
 vi.mock("@/shared/services/firestore/failureQueueRepository", () => ({
@@ -20,9 +22,22 @@ vi.mock("@/shared/services/firestore/subscriptionRepository", () => ({
   },
 }));
 
+vi.mock("@/shared/services/firestore/orderRepository", () => ({
+  orderRepository: {
+    getById: vi.fn(),
+    list: vi.fn().mockResolvedValue([]),
+  },
+}));
+
 vi.mock("@/shared/services/business/orderService", () => ({
   orderService: {
     generateOrdersForSubscription: vi.fn(),
+  },
+}));
+
+vi.mock("@/shared/services/business/billingService", () => ({
+  billingService: {
+    reconcileCancelledOrdersForIssuedInvoices: vi.fn(),
   },
 }));
 
@@ -149,7 +164,7 @@ describe("Bug 5: FailureQueueService", () => {
     ).rejects.toThrow("Subscription sub_20 not found in database");
   });
 
-  it("Scenario D: Retry delegates to idempotent orderService.generateOrdersForSubscription", async () => {
+  it("Scenario D: Retry delegates to idempotent orderService.generateOrdersForSubscription when confirmed order exists", async () => {
     vi.mocked(failureQueueRepository.getById).mockResolvedValue(mockRecord);
     vi.mocked(subscriptionRepository.getById).mockResolvedValue({
       id: "sub_20",
@@ -157,10 +172,119 @@ describe("Bug 5: FailureQueueService", () => {
       status: "active",
     } as any);
     vi.mocked(orderService.generateOrdersForSubscription).mockResolvedValue(0); // already generated
+    vi.mocked(orderRepository.getById).mockResolvedValue({
+      id: "ord_sub_20_2026-09-20_lunch",
+      status: "scheduled",
+    } as any);
 
     const result = await failureQueueService.retryFailure("fail_1", adminActor);
     expect(result.success).toBe(true);
     // Verified that orderService.generateOrdersForSubscription preserves idempotency and does not duplicate
     expect(orderService.generateOrdersForSubscription).toHaveBeenCalledTimes(1);
+    expect(failureQueueRepository.updateStatus).toHaveBeenCalledWith(
+      "fail_1",
+      "resolved",
+      "admin_123",
+    );
+  });
+
+  it("Scenario H: Retry throws and does NOT mark resolved when 0 orders generated and no active order exists", async () => {
+    vi.mocked(failureQueueRepository.getById).mockResolvedValue(mockRecord);
+    vi.mocked(subscriptionRepository.getById).mockResolvedValue({
+      id: "sub_20",
+      customerId: "cust_10",
+      status: "active",
+    } as any);
+    vi.mocked(orderService.generateOrdersForSubscription).mockResolvedValue(0);
+    vi.mocked(orderRepository.getById).mockResolvedValue(null);
+    vi.mocked(orderRepository.list).mockResolvedValue([]);
+
+    await expect(
+      failureQueueService.retryFailure("fail_1", adminActor),
+    ).rejects.toThrow("No order was generated for lunch on 2026-09-20");
+
+    expect(failureQueueRepository.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it("R4.5: Retry excludes add-on orders when verifying existing active regular orders", async () => {
+    vi.mocked(failureQueueRepository.getById).mockResolvedValue(mockRecord);
+    vi.mocked(subscriptionRepository.getById).mockResolvedValue({
+      id: "sub_20",
+      customerId: "cust_10",
+      status: "active",
+    } as any);
+    vi.mocked(orderService.generateOrdersForSubscription).mockResolvedValue(0);
+    vi.mocked(orderRepository.getById).mockResolvedValue({
+      id: "ord_sub_20_2026-09-20_lunch",
+      status: "scheduled",
+      isAddon: true,
+    } as any);
+    vi.mocked(orderRepository.list).mockResolvedValue([
+      {
+        id: "ord_addon_1",
+        status: "scheduled",
+        isAddon: true,
+      } as any,
+    ]);
+
+    await expect(
+      failureQueueService.retryFailure("fail_1", adminActor),
+    ).rejects.toThrow("No order was generated for lunch on 2026-09-20");
+
+    expect(failureQueueRepository.updateStatus).not.toHaveBeenCalled();
+  });
+
+  it("R5.8: Retry routes invoice_adjustment and billing incidents to billingService reconciliation without regenerating orders", async () => {
+    for (const mealType of ["invoice_adjustment", "billing"] as const) {
+      vi.clearAllMocks();
+      vi.mocked(failureQueueRepository.getById).mockResolvedValue({
+        ...mockRecord,
+        id: `fail_${mealType}`,
+        mealType,
+      });
+      vi.mocked(
+        billingService.reconcileCancelledOrdersForIssuedInvoices,
+      ).mockResolvedValue({
+        invoicesChecked: 1,
+        invoicesAdjusted: 1,
+        totalDeducted: 85,
+      });
+
+      const result = await failureQueueService.retryFailure(
+        `fail_${mealType}`,
+        adminActor,
+      );
+
+      expect(result.success).toBe(true);
+      expect(
+        orderService.generateOrdersForSubscription,
+      ).not.toHaveBeenCalled();
+      expect(
+        billingService.reconcileCancelledOrdersForIssuedInvoices,
+      ).toHaveBeenCalledWith({
+        customerId: "cust_10",
+        subscriptionId: "sub_20",
+        actorUid: "admin_123",
+      });
+      expect(failureQueueRepository.updateStatus).toHaveBeenCalledWith(
+        `fail_${mealType}`,
+        "resolved",
+        "admin_123",
+      );
+      expect(auditRepository.logAction).toHaveBeenCalledWith(
+        "failure_queue_resolved",
+        "admin_123",
+        "admin",
+        "Admin User",
+        `fail_${mealType}`,
+        "failureQueue",
+        expect.objectContaining({
+          action: "retry_billing_reconciliation",
+          mealType,
+          invoicesAdjusted: 1,
+          totalDeducted: 85,
+        }),
+      );
+    }
   });
 });

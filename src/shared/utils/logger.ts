@@ -16,30 +16,67 @@ function getBrowserInfo() {
   return navigator.userAgent;
 }
 
+const SENSITIVE_KEY_SUBSTRINGS = [
+  "password",
+  "token",
+  "payment",
+  "credit_card",
+  "cvv",
+  "secret",
+  "email",
+  "phone",
+  "address",
+  "fullname",
+  "customername",
+  "referencenumber",
+  "upi",
+  "bankaccount",
+  "bankaccountnumber",
+  "bankifsc",
+  "bankname",
+  "bankaccountholder",
+];
+
+function isSensitiveKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return SENSITIVE_KEY_SUBSTRINGS.some((sensitive) => lower.includes(sensitive));
+}
+
+function sanitizeValue(value: any, seen: WeakSet<object>): any {
+  if (value === null || typeof value !== "object") return value;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  if (seen.has(value)) return "[Circular]";
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeValue(item, seen));
+  }
+
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (isSensitiveKey(k)) {
+      out[k] = "[REDACTED]";
+    } else {
+      out[k] = sanitizeValue(v, seen);
+    }
+  }
+  return out;
+}
+
 /**
- * Filter sensitive information from logs before sending to Sentry or console.
+ * Filter sensitive information and PII from logs before sending to Sentry or console.
  */
 function sanitizeContext(context?: LogContext): LogContext | undefined {
   if (!context) return undefined;
+  return sanitizeValue(context, new WeakSet()) as LogContext;
+}
 
-  const sanitized = { ...context };
-  const sensitiveKeys = [
-    "password",
-    "token",
-    "payment",
-    "credit_card",
-    "cvv",
-    "secret",
-  ];
-
-  for (const key of Object.keys(sanitized)) {
-    if (
-      sensitiveKeys.some((sensitive) => key.toLowerCase().includes(sensitive))
-    ) {
-      sanitized[key] = "[REDACTED]";
-    }
-  }
-  return sanitized;
+function sanitizeErrorForSentry(error: Error | string): Error | string {
+  if (typeof error === "string") return error;
+  const cleanError = new Error(error.message);
+  cleanError.name = error.name;
+  cleanError.stack = error.stack;
+  return cleanError;
 }
 
 function formatLogMessage(
@@ -106,7 +143,7 @@ export const logger = {
         }
       }
 
-      Sentry.captureException(error, {
+      Sentry.captureException(sanitizeErrorForSentry(error), {
         extra: { ...sanitized, browser: getBrowserInfo() },
       });
     }

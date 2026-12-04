@@ -28,7 +28,17 @@ export default defineConfig(({ mode }) => {
     // Keep memory usage predictable on developer machines and CI runners.
     fileParallelism: false,
     maxWorkers: 2,
-    exclude: ['node_modules', 'dist', 'tests/e2e/**', 'tests/security/**', 'functions/**', '**/*.int.test.ts'],
+    exclude: [
+      'node_modules',
+      'dist',
+      'tests/e2e/**',
+      'tests/security/**',
+      'tests/active-backend/delivery-e2e.test.ts',
+      'tests/active-backend/firestore-rules.test.ts',
+      'tests/active-backend/payroll-e2e.test.ts',
+      'functions/**',
+      '**/*.int.test.ts',
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
@@ -65,6 +75,7 @@ export default defineConfig(({ mode }) => {
       registerType: 'autoUpdate',
       injectRegister: null,
       injectManifest: {
+        rollupFormat: 'iife',
         // Exclude massive vendor chunks and reports/charts from precache
         // These will load dynamically when the user actually visits those routes!
         globIgnores: [
@@ -158,16 +169,23 @@ export default defineConfig(({ mode }) => {
             org: process.env.SENTRY_ORG,
             project: process.env.SENTRY_PROJECT,
             authToken: process.env.SENTRY_AUTH_TOKEN,
+            sourcemaps: {
+              filesToDeleteAfterUpload: ['./dist/**/*.map'],
+            },
             // Only upload source maps for production builds
             telemetry: false,
           }),
         ]
       : []),
-    visualizer({
-      filename: 'bundle-stats.html',
-      gzipSize: true,
-      brotliSize: true,
-    })
+    ...(process.env.ANALYZE === 'true'
+      ? [
+          visualizer({
+            filename: 'bundle-stats.html',
+            gzipSize: true,
+            brotliSize: true,
+          }),
+        ]
+      : []),
   ],
   resolve: {
     alias: {

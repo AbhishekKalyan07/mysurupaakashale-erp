@@ -89,6 +89,33 @@ withEmulator('🔐 HR Security Rules', () => {
     }));
   });
 
+  it('DENY: Staff cannot create pre-approved leave request or act when deactivated', async () => {
+    const db = env.authenticatedContext(STAFF_UID).firestore();
+    await assertFails(setDoc(doc(db, 'leaves', 'self-approved-leave'), {
+      staffId: STAFF_UID,
+      status: 'approved',
+      startDate: '2025-02-01',
+      endDate: '2025-02-02'
+    }));
+
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'users', STAFF_UID), { isActive: false });
+    });
+    await assertFails(setDoc(doc(db, 'leaves', 'inactive-leave'), {
+      staffId: STAFF_UID,
+      status: 'pending',
+      startDate: '2025-02-01',
+      endDate: '2025-02-02'
+    }));
+    await assertFails(setDoc(doc(db, 'attendance', 'inactive-att'), {
+      staffId: STAFF_UID,
+      date: '2025-02-01',
+      checkInTime: '2025-02-01T08:00:00.000Z',
+      checkOutTime: null,
+      status: 'present'
+    }));
+  });
+
   it('ALLOW: Admin can approve leaves', async () => {
     const db = env.authenticatedContext(ADMIN_UID).firestore();
     await assertSucceeds(updateDoc(doc(db, 'leaves', 'leave-1'), {

@@ -68,6 +68,7 @@ export function MobileSignupPage() {
   });
 
   const onSubmit = async (values: ExtendedSignupFormValues) => {
+    if (googleLoading) return;
     setFormError(null);
     try {
       await signUpCustomer(
@@ -84,7 +85,7 @@ export function MobileSignupPage() {
   };
 
   const handleGoogleSignUpClick = async () => {
-    if (googleLoading) return;
+    if (googleLoading || isSubmitting) return;
     setFormError(null);
     setGoogleLoading(true);
     try {
@@ -266,7 +267,7 @@ export function MobileSignupPage() {
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || googleLoading}
             className="w-full h-12 rounded-xl bg-[#5c1417] hover:bg-[#470f12] text-white font-semibold text-base shadow-md transition-colors mt-2 flex justify-center items-center"
           >
             {isSubmitting ? (
@@ -286,7 +287,7 @@ export function MobileSignupPage() {
           <button
             type="button"
             onClick={handleGoogleSignUpClick}
-            disabled={googleLoading}
+            disabled={googleLoading || isSubmitting}
             className="w-full h-12 rounded-xl border border-[#e8ded2] bg-white text-[#2c150c] font-semibold text-sm flex items-center justify-center gap-3 shadow-sm"
           >
             {googleLoading ? (

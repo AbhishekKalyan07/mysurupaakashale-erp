@@ -783,8 +783,21 @@ describe("Phase 5A: Financial Invariants, Canonical Ledger Credits & Payment Rec
   // ---------------------------------------------------------------------------
   describe("Operational Edge Cases & Accounts Repository", () => {
     it("submits payment with explicit invoice reference", async () => {
-      vi.spyOn(paymentRepository, "create").mockResolvedValue("pay-100");
+      vi.spyOn(paymentRepository, "getByCustomerId").mockResolvedValue([]);
       vi.spyOn(auditRepository, "logAction").mockResolvedValue({} as any);
+
+      const stagedWrites: Array<{ path: string; data: any }> = [];
+      vi.mocked(runTransaction).mockImplementationOnce(async (_db: any, cb: any) => {
+        const mockTxn = {
+          get: vi.fn().mockResolvedValue({ exists: () => false }),
+          set: vi.fn((ref: any, data: any) => {
+            stagedWrites.push({ path: ref?.path || `${ref?.collectionName}/${ref?.id}`, data });
+          }),
+          update: vi.fn(),
+          delete: vi.fn(),
+        };
+        return await cb(mockTxn);
+      });
 
       const input: SubmitPaymentInput = {
         subscriptionId: "sub-1",
@@ -799,14 +812,28 @@ describe("Phase 5A: Financial Invariants, Canonical Ledger Credits & Payment Rec
 
       const res = await paymentService.submitPayment(input, "cust-1", "Abhishek");
 
-      expect(res).toBe("pay-100");
-      expect(paymentRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({
+      expect(typeof res).toBe("string");
+      expect(res.length).toBeGreaterThan(0);
+      expect(stagedWrites).toContainEqual({
+        path: "paymentLocks/inv-2026-aug",
+        data: expect.objectContaining({
+          customerId: "cust-1",
+          invoiceId: "inv-2026-aug",
+          paymentId: res,
+          status: "pending",
+        }),
+      });
+      expect(stagedWrites).toContainEqual({
+        path: `payments/${res}`,
+        data: expect.objectContaining({
+          id: res,
           invoiceId: "inv-2026-aug",
           subscriptionId: "sub-1",
           amount: 2500,
+          customerId: "cust-1",
+          status: "pending",
         }),
-      );
+      });
     });
 
     it("does not match an unambiguous invoice if candidate belongs to another customer", async () => {

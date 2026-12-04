@@ -11,7 +11,7 @@ import {
   type QueryConstraint,
   type QueryDocumentSnapshot,
 } from "firebase/firestore";
-import { db } from "@/shared/lib/firebase";
+import { db, auth } from "@/shared/lib/firebase";
 import type { AuditLog } from "@/shared/types";
 import { BaseRepository, createConverter } from "./BaseRepository";
 
@@ -63,10 +63,52 @@ class AuditRepository extends BaseRepository<AuditLog> {
       delete remainingDetails.reason;
     }
 
+    // In client-authenticated contexts, Firestore rules require performedBy == request.auth.uid
+    // and performedByRole == role(), rejecting literal 'system'.
+    let effectiveActorId = actorId;
+    let effectiveActorRole = actorRole;
+    const callerEstablishedSystem = actorRole === "system";
+    const currentUid = auth?.currentUser?.uid;
+    if (
+      currentUid &&
+      currentUid !== "system" &&
+      (effectiveActorId === "system" ||
+        effectiveActorRole === "system" ||
+        !effectiveActorId ||
+        !effectiveActorRole)
+    ) {
+      effectiveActorId = currentUid;
+      if (effectiveActorRole === "system" || !effectiveActorRole) {
+        let resolvedRole: unknown;
+        let lookupError: unknown = null;
+        try {
+          const { doc, getDoc } = await import("firebase/firestore");
+          const userSnap = await getDoc(doc(db, "users", currentUid));
+          resolvedRole = userSnap?.exists?.() ? userSnap.data()?.role : undefined;
+        } catch (err) {
+          lookupError = err;
+        }
+
+        if (typeof resolvedRole === "string" && resolvedRole) {
+          effectiveActorRole = resolvedRole;
+        } else if (callerEstablishedSystem) {
+          effectiveActorRole = "system";
+        } else if (lookupError) {
+          throw lookupError;
+        } else {
+          throw new Error(
+            `[auditRepository] Failed to resolve actor role for user "${currentUid}"`,
+          );
+        }
+      }
+    } else if (!effectiveActorRole) {
+      throw new Error("[auditRepository] Missing actor role for audit log");
+    }
+
     await addDoc(this.collectionRef, {
       action,
-      performedBy: actorId,
-      performedByRole: actorRole,
+      performedBy: effectiveActorId,
+      performedByRole: effectiveActorRole,
       performedByName: actorName,
       entityId,
       entityType,

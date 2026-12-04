@@ -1,13 +1,42 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { X } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { serverTimestamp, type Timestamp } from "firebase/firestore";
+import { getAuth } from "firebase/auth";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
-import { useCreateZone, useUpdateZone } from "../hooks/useDeliveryZones";
+import { deliveryZoneRepository } from "@/shared/services/firestore/deliveryZoneRepository";
+import { auditRepository } from "@/shared/services/firestore/auditRepository";
+import {
+  useCreateZone,
+  useUpdateZone,
+  ZONES_QUERY_KEY,
+} from "../hooks/useDeliveryZones";
 import { toast } from "react-hot-toast";
 import type { DeliveryZone } from "@/shared/types";
+
+function parseAndValidatePincodes(raw: string): {
+  valid: string[];
+  invalid: string[];
+} {
+  const tokens = raw
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const token of tokens) {
+    if (/^\d{6}$/.test(token)) {
+      valid.push(token);
+    } else {
+      invalid.push(token);
+    }
+  }
+  return { valid, invalid };
+}
 
 const zoneSchema = z.object({
   id: z
@@ -20,7 +49,19 @@ const zoneSchema = z.object({
     ),
   name: z.string().min(2, "Name is required"),
   city: z.string().min(2, "City is required"),
-  pincodes: z.string().min(6, "At least one pincode is required"),
+  pincodes: z
+    .string()
+    .min(6, "At least one pincode is required")
+    .refine(
+      (val) => {
+        const { valid, invalid } = parseAndValidatePincodes(val);
+        return valid.length > 0 && invalid.length === 0;
+      },
+      {
+        message:
+          "All pincodes must be valid 6-digit numbers separated by commas",
+      },
+    ),
   kitchenId: z.string().min(1, "Kitchen ID is required"),
   isActive: z.boolean(),
 });
@@ -34,11 +75,14 @@ interface Props {
 
 export function ZoneModal({ zone, onClose }: Props) {
   const isEditing = !!zone;
+  const queryClient = useQueryClient();
+  const [isCreatingWithId, setIsCreatingWithId] = useState(false);
 
   const {
     register,
     handleSubmit,
     reset,
+    setError,
     formState: { errors },
   } = useForm<ZoneForm>({
     resolver: zodResolver(zoneSchema),
@@ -70,13 +114,20 @@ export function ZoneModal({ zone, onClose }: Props) {
 
   const onSubmit = async (data: ZoneForm) => {
     try {
-      const parsedPincodes = data.pincodes
-        .split(",")
-        .map((p) => p.trim())
-        .filter((p) => p.length === 6);
+      const { valid: parsedPincodes, invalid: invalidPincodes } =
+        parseAndValidatePincodes(data.pincodes);
+
+      if (invalidPincodes.length > 0) {
+        const msg = `Invalid 6-digit pincode(s): ${invalidPincodes.join(", ")}`;
+        setError("pincodes", { type: "manual", message: msg });
+        toast.error(msg);
+        return;
+      }
 
       if (parsedPincodes.length === 0) {
-        toast.error("Please enter at least one valid 6-digit pincode");
+        const msg = "Please enter at least one valid 6-digit pincode";
+        setError("pincodes", { type: "manual", message: msg });
+        toast.error(msg);
         return;
       }
 
@@ -91,6 +142,49 @@ export function ZoneModal({ zone, onClose }: Props) {
             isActive: data.isActive,
           },
         });
+      } else if (data.id?.trim()) {
+        const customId = data.id.trim();
+        setIsCreatingWithId(true);
+        try {
+          try {
+            await deliveryZoneRepository.createZoneIfAbsent(
+              {
+                name: data.name,
+                city: data.city,
+                pincodes: parsedPincodes,
+                boundary: null,
+                kitchenId: data.kitchenId,
+                isActive: data.isActive,
+                createdAt: serverTimestamp() as unknown as Timestamp,
+              } as Omit<DeliveryZone, "id">,
+              customId,
+            );
+          } catch (err) {
+            const msg = (err as Error)?.message || "Failed to save zone";
+            if (msg.includes("already exists")) {
+              setError("id", { type: "manual", message: msg });
+              toast.error(msg);
+              return;
+            }
+            throw err;
+          }
+          const currentUser = getAuth().currentUser;
+          if (currentUser) {
+            await auditRepository.logAction(
+              "zone_created",
+              currentUser.uid,
+              "admin",
+              currentUser.displayName || "Admin",
+              customId,
+              "zone",
+              { name: data.name },
+            );
+          }
+          await queryClient.invalidateQueries({ queryKey: ZONES_QUERY_KEY });
+          toast.success("Delivery Zone created successfully");
+        } finally {
+          setIsCreatingWithId(false);
+        }
       } else {
         await createMutation.mutateAsync({
           name: data.name,
@@ -102,12 +196,13 @@ export function ZoneModal({ zone, onClose }: Props) {
         });
       }
       onClose();
-    } catch {
-      // Error is handled by mutations
+    } catch (err) {
+      toast.error((err as Error)?.message || "Failed to save zone");
     }
   };
 
-  const isPending = createMutation.isPending || updateMutation.isPending;
+  const isPending =
+    createMutation.isPending || updateMutation.isPending || isCreatingWithId;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-ink-900/50 backdrop-blur-sm overflow-y-auto">

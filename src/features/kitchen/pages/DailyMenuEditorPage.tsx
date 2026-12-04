@@ -41,7 +41,7 @@ export function DailyMenuEditorPage() {
   const { id } = useParams<{ id: string }>();
   const isEditing = !!id;
   const navigate = useNavigate();
-  const { role } = useAuth();
+  const { role, profile } = useAuth();
   const basePath = `/${role}/menus`;
 
   const { data: menu, isLoading, isError, error } = useDailyMenu(id ?? null);
@@ -115,9 +115,11 @@ export function DailyMenuEditorPage() {
 
   const onSubmit = async (values: MenuFormValues) => {
     try {
+      const kitchenId = (profile as any)?.kitchenId;
       const dataToSave = {
         date: values.date,
-        status: values.status,
+        status: isEditing ? values.status : ("draft" as const),
+        ...(!isEditing && kitchenId ? { kitchenId } : {}),
         breakfast: {
           ...values.breakfast,
           items: values.breakfast.items.map((i) => i.value),

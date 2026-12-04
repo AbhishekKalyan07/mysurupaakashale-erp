@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useState, useRef, useId } from "react";
 import { format } from "date-fns";
 import { getTodayInTimezone } from "@/shared/lib/date";
+import { useScrollLock } from "@/shared/hooks/useScrollLock";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import {
   Search,
   CheckCircle,
@@ -71,6 +73,17 @@ function formatDate(value: string | null): string {
   }
 }
 
+function isSafeScreenshotUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (trimmed.startsWith("data:image/")) {
+    return /^data:image\/(jpeg|png|webp|gif|jpg);base64,[A-Za-z0-9+/=]+$/i.test(
+      trimmed,
+    );
+  }
+  return trimmed.startsWith("https://");
+}
+
 // ── Detail Dialog ────────────────────────────────────────────────────────────
 function SubscriptionDetailDialog({
   subscription,
@@ -79,6 +92,8 @@ function SubscriptionDetailDialog({
   subscription: SubscriptionRow;
   onClose: () => void;
 }) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const [reason, setReason] = useState("");
   const [pauseStartDate, setPauseStartDate] = useState(getTodayInTimezone());
   const [pauseEndDate, setPauseEndDate] = useState("");
@@ -94,7 +109,10 @@ function SubscriptionDetailDialog({
   const [editEndDate, setEditEndDate] = useState(subscription.endDate || "");
   const [isSavingDates, setIsSavingDates] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
-const [showNegotiatedEditor, setShowNegotiatedEditor] = useState(false);
+  const [showNegotiatedEditor, setShowNegotiatedEditor] = useState(false);
+
+  useScrollLock(true);
+  useFocusTrap(modalRef, !showNegotiatedEditor, { onEscape: onClose });
 
   const queryClient = useQueryClient();
 
@@ -260,12 +278,23 @@ const [showNegotiatedEditor, setShowNegotiatedEditor] = useState(false);
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-background rounded-2xl shadow-2xl max-w-lg w-full max-h-[90dvh] my-auto overflow-y-auto border border-primary/10 flex flex-col">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+    >
+      <div
+        ref={modalRef}
+        className="bg-background rounded-2xl shadow-2xl max-w-lg w-full max-h-[90dvh] my-auto overflow-y-auto border border-primary/10 flex flex-col"
+      >
         <div className="p-4 sm:p-6 border-b border-primary/10 bg-primary/5 shrink-0">
           <div className="flex justify-between items-start">
             <div>
-              <h2 className="text-xl font-bold text-primary font-display">
+              <h2
+                id={titleId}
+                className="text-xl font-bold text-primary font-display"
+              >
                 Subscription Details
               </h2>
               <p className="text-text-muted text-xs font-mono mt-1 bg-background px-2 py-1 rounded inline-block border border-primary/10">
@@ -544,25 +573,31 @@ const [showNegotiatedEditor, setShowNegotiatedEditor] = useState(false);
                     )}
                   </div>
                 )}
-                {payment?.screenshotUrl && (
-                  <div className="mt-2 border-t border-primary/10 pt-3">
-                    <div className="text-text-muted text-[10px] uppercase tracking-wider font-bold mb-2">
-                      Payment Screenshot
+                {payment?.screenshotUrl &&
+                  (isSafeScreenshotUrl(payment.screenshotUrl) ? (
+                    <div className="mt-2 border-t border-primary/10 pt-3">
+                      <div className="text-text-muted text-[10px] uppercase tracking-wider font-bold mb-2">
+                        Payment Screenshot
+                      </div>
+                      <a
+                        href={payment.screenshotUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block w-full max-w-sm rounded-xl overflow-hidden shadow-sm hover:opacity-90 transition-opacity"
+                      >
+                        <img
+                          src={payment.screenshotUrl}
+                          alt="Payment"
+                          className="w-full h-auto object-contain max-h-64 bg-black/5"
+                        />
+                      </a>
                     </div>
-                    <a
-                      href={payment.screenshotUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block w-full max-w-sm rounded-xl overflow-hidden shadow-sm hover:opacity-90 transition-opacity"
-                    >
-                      <img
-                        src={payment.screenshotUrl}
-                        alt="Payment"
-                        className="w-full h-auto object-contain max-h-64 bg-black/5"
-                      />
-                    </a>
-                  </div>
-                )}
+                  ) : (
+                    <div className="mt-2 border border-red-200 bg-red-50 rounded-xl p-3 text-red-700 text-xs font-medium">
+                      <AlertTriangle size={14} className="inline mr-1.5" />
+                      Attached payment screenshot URL is invalid or unsafe.
+                    </div>
+                  ))}
               </div>
             </div>
 

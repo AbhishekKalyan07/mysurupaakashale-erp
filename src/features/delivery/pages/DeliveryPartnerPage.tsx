@@ -8,6 +8,8 @@ import { DashboardCardsSkeleton } from "@/shared/components/feedback/SkeletonLoa
 import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import { DeliveryPartnerTable } from "../components/DeliveryPartnerTable";
 import { useReferenceData } from "@/shared/hooks/useReferenceData";
+import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
+import type { OrderStatus } from "@/shared/types";
 
 function getDefaultMealType(): string {
   const formatter = getCachedDateTimeFormatter("en-US", {
@@ -43,7 +45,7 @@ export function DeliveryPartnerPage() {
     activeMeal,
     role || undefined,
   );
-  const { zoneMap } = useReferenceData();
+  const { zoneMap } = useReferenceData([], { includePartners: false });
 
   const assignedZones =
     profile?.role === "delivery_partner" && profile.zoneIds?.length > 0
@@ -190,6 +192,62 @@ export function DeliveryPartnerPage() {
         sessionStatus={sessionStatus}
         currentDeliveryPartnerId={firebaseUser?.uid || null}
       />
+
+      {(() => {
+        const NEXT_STEP_LABEL: Partial<
+          Record<string, { label: string; next: OrderStatus }>
+        > = {
+          ready_for_pickup: { label: "Confirm Pickup", next: "picked_up" },
+          picked_up: { label: "Start Delivery", next: "out_for_delivery" },
+          out_for_delivery: { label: "Mark as Delivered", next: "delivered" },
+        };
+        const nextActiveStop = orders.find((o) =>
+          Boolean(NEXT_STEP_LABEL[o.status]),
+        );
+        const nextActiveMeta = nextActiveStop
+          ? NEXT_STEP_LABEL[nextActiveStop.status]
+          : undefined;
+        if (!nextActiveStop || !nextActiveMeta) return null;
+
+        return (
+          <div className="sticky bottom-[calc(60px+env(safe-area-inset-bottom,0px)+8px)] lg:bottom-4 z-30 bg-card/95 backdrop-blur-md border border-border-strong rounded-2xl p-3 shadow-lg flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+                Next Active Stop
+              </p>
+              <p className="text-sm font-bold text-primary truncate">
+                {nextActiveStop.customerName || "Customer"}
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              className="min-h-[48px] px-4 shrink-0 font-semibold"
+              isLoading={
+                updateMutation.isPending &&
+                updateMutation.variables?.orderId === nextActiveStop.id
+              }
+              onClick={() => {
+                if (
+                  nextActiveMeta.next === "delivered" &&
+                  !window.confirm("Mark order as Delivered?")
+                ) {
+                  return;
+                }
+                if (
+                  nextActiveMeta.next === "picked_up" &&
+                  !window.confirm("Confirm Pickup?")
+                ) {
+                  return;
+                }
+                handleAdvance(nextActiveStop.id!, nextActiveMeta.next);
+              }}
+            >
+              {nextActiveMeta.label}
+            </Button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

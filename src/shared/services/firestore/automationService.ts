@@ -5,6 +5,7 @@ import {
   where,
   getDocs,
   collection,
+  collectionGroup,
   serverTimestamp,
   writeBatch,
 } from "firebase/firestore";
@@ -235,7 +236,11 @@ export class AutomationService {
   /**
    * Subscription Expiry Reminders
    */
-  async checkSubscriptionExpiry(dateOverride?: string) {
+  async checkSubscriptionExpiry(dateOverride?: string): Promise<{
+    processed: number;
+    failed: number;
+    errors: Array<{ id: string; error: string }>;
+  }> {
     const baseDate = dateOverride
       ? new Date(`${dateOverride}T00:00:00+05:30`)
       : new Date();
@@ -247,6 +252,9 @@ export class AutomationService {
     const allSubs = await subscriptionRepository.list(
       where("status", "==", "active"),
     );
+
+    const errors: Array<{ id: string; error: string }> = [];
+    let processed = 0;
 
     // Create notifications for expiring subscriptions
     // Notification creation is handled by admin functions or manually inserting into `notifications` collection
@@ -304,19 +312,35 @@ export class AutomationService {
       }),
     );
 
-    const failures = results.filter((r) => r.status === "rejected");
-    if (failures.length > 0) {
+    results.forEach((res, idx) => {
+      const subId = allSubs[idx]?.id || `unknown_${idx}`;
+      if (res.status === "fulfilled") {
+        processed++;
+      } else {
+        const msg =
+          res.reason instanceof Error ? res.reason.message : String(res.reason);
+        errors.push({ id: subId, error: msg });
+      }
+    });
+
+    if (errors.length > 0) {
       console.error(
-        `[automationService] checkSubscriptionExpiry completed with ${failures.length} failures.`,
-        failures,
+        `[automationService] checkSubscriptionExpiry completed with ${errors.length} failures.`,
+        errors,
       );
     }
+
+    return { processed, failed: errors.length, errors };
   }
 
   /**
    * Process Pending Unskip Requests
    */
-  async processUnskipRequests() {
+  async processUnskipRequests(): Promise<{
+    processed: number;
+    failed: number;
+    errors: Array<{ id: string; error: string }>;
+  }> {
     console.log("Processing pending unskip requests...");
     const { getDocs, query, collection, where } =
       await import("firebase/firestore");
@@ -332,6 +356,8 @@ export class AutomationService {
     const snapshot = await getDocs(requestsQuery);
 
     const { updateDoc } = await import("firebase/firestore");
+    let processed = 0;
+    const errors: Array<{ id: string; error: string }> = [];
 
     for (const docSnap of snapshot.docs) {
       const data = docSnap.data();
@@ -344,22 +370,33 @@ export class AutomationService {
           true, // generateMissing: securely generate any missing orders
         );
         await updateDoc(docSnap.ref, { status: "processed" });
+        processed++;
         console.log(
           `[automationService] Successfully processed unskip request ${docSnap.id}`,
         );
-      } catch (err) {
+      } catch (err: any) {
         console.error(
           `[automationService] Failed to process unskip request ${docSnap.id}:`,
           err,
         );
+        errors.push({
+          id: docSnap.id,
+          error: err?.message || String(err),
+        });
       }
     }
+
+    return { processed, failed: errors.length, errors };
   }
 
   /**
    * Process Scheduled Pauses and Resumes
    */
-  async processScheduledPauses(dateOverride?: string) {
+  async processScheduledPauses(dateOverride?: string): Promise<{
+    processed: number;
+    failed: number;
+    errors: Array<{ id: string; error: string }>;
+  }> {
     console.log("Processing scheduled pauses and resumes...");
     const today = dateOverride || getTodayInTimezone();
 
@@ -370,6 +407,8 @@ export class AutomationService {
       where("status", "==", "paused"),
     );
     const subsToCheck = [...activeSubs, ...pausedSubs];
+    let processed = 0;
+    const errors: Array<{ id: string; error: string }> = [];
 
     for (const sub of subsToCheck) {
       try {
@@ -413,18 +452,25 @@ export class AutomationService {
           });
           console.log(`[automationService] Auto-resumed subscription ${sub.id}`);
         }
-      } catch (subErr) {
+        processed++;
+      } catch (subErr: any) {
         console.error(
           `[automationService] Failed to process scheduled pause/resume for subscription ${sub.id}:`,
           subErr,
         );
+        errors.push({
+          id: sub.id,
+          error: subErr?.message || String(subErr),
+        });
       }
     }
+
+    return { processed, failed: errors.length, errors };
   }
 
   /**
    * Database Backup Export
-   * Compiles canonical Firestore collections and returns structured metadata and JSON string.
+   * Compiles canonical Firestore collections and subcollections and returns structured metadata and JSON string.
    * Zero-dependency on Firebase Cloud Storage (Spark plan compatible).
    */
   async exportDatabaseBackup(): Promise<DatabaseBackupResult> {
@@ -434,7 +480,7 @@ export class AutomationService {
     const backupData: Record<string, any[]> = {};
     const counts: Record<string, number> = {};
 
-    // List of core collections to back up
+    // Core collections (keep "users" first for deterministic failure reporting)
     const collections = [
       "users",
       "mealPlans",
@@ -444,6 +490,13 @@ export class AutomationService {
       "subscriptions",
       "orders",
       "payments",
+      "invoices",
+      "payroll",
+      "salaryAdvances",
+      "auditLogs",
+      "holidays",
+      "addons",
+      "userPhones",
       "settings",
     ];
 
@@ -452,9 +505,9 @@ export class AutomationService {
       try {
         console.log(`[automationService] Backing up collection "${coll}"...`);
         const snap = await getDocs(collection(db, coll));
-        const docs = snap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
+        const docs = snap.docs.map((d) => ({
+          ...d.data(),
+          id: d.id,
         }));
         backupData[coll] = docs;
         counts[coll] = docs.length;
@@ -473,11 +526,74 @@ export class AutomationService {
       }
     }
 
+    // Export subcollections per parent document
+    const subcollectionSpecs: Array<{
+      parentColl: string;
+      subColl: string;
+      key: string;
+    }> = [
+      { parentColl: "users", subColl: "addresses", key: "users/*/addresses" },
+      { parentColl: "users", subColl: "ledger", key: "users/*/ledger" },
+      { parentColl: "orders", subColl: "workflowHistory", key: "orders/*/workflowHistory" },
+      { parentColl: "subscriptions", subColl: "skips", key: "subscriptions/*/skips" },
+    ];
+
+    for (const spec of subcollectionSpecs) {
+      const subDocs: any[] = [];
+      try {
+        if (spec.subColl === "ledger") {
+          // Enumerate via collectionGroup so ledger entries remain backed up even if
+          // a parent user document was removed by an administrative wipe/deletion path.
+          const cgSnap = await getDocs(collectionGroup(db, "ledger"));
+          cgSnap.docs.forEach((sd) => {
+            subDocs.push({
+              ...sd.data(),
+              id: sd.id,
+              parentId: sd.ref.parent?.parent?.id ?? null,
+            });
+          });
+        } else {
+          const parents = backupData[spec.parentColl] || [];
+          const CHUNK_SIZE = 20;
+          for (let i = 0; i < parents.length; i += CHUNK_SIZE) {
+            const chunk = parents.slice(i, i + CHUNK_SIZE);
+            const snaps = await Promise.all(
+              chunk.map(async (parentDoc) => {
+                const subSnap = await getDocs(
+                  collection(db, spec.parentColl, parentDoc.id, spec.subColl),
+                );
+                return subSnap.docs.map((sd) => ({
+                  ...sd.data(),
+                  id: sd.id,
+                  parentId: parentDoc.id,
+                }));
+              }),
+            );
+            snaps.forEach((arr) => subDocs.push(...arr));
+          }
+        }
+        backupData[spec.key] = subDocs;
+        counts[spec.key] = subDocs.length;
+        totalDocs += subDocs.length;
+        console.log(
+          `[automationService] Backed up ${subDocs.length} documents from "${spec.key}".`,
+        );
+      } catch (subErr: any) {
+        console.error(
+          `[automationService] Failed to back up subcollection "${spec.key}":`,
+          subErr?.message || subErr,
+        );
+        throw new Error(
+          `Failed to export collection "${spec.key}": ${subErr?.message || subErr}`,
+        );
+      }
+    }
+
     const jsonString = JSON.stringify(backupData, null, 2);
     const filename = `firestore_backup_${timestamp}.json`;
 
     console.log(
-      `Database backup prepared: ${totalDocs} documents across ${collections.length} collections (${filename})`,
+      `Database backup prepared: ${totalDocs} documents across ${Object.keys(counts).length} collections (${filename})`,
     );
 
     return {
@@ -545,10 +661,10 @@ export class AutomationService {
         [u.firstName || u.name, u.lastName].filter(Boolean).join(" ") ||
         "Customer";
       customersSheet.addRow({
-        id: u.id,
+        id: sanitizeSpreadsheetValue(u.id),
         name: sanitizeSpreadsheetValue(resolvedName),
-        email: u.email,
-        phone: u.phone,
+        email: sanitizeSpreadsheetValue(u.email),
+        phone: sanitizeSpreadsheetValue(u.phone),
       });
     });
 
@@ -567,10 +683,10 @@ export class AutomationService {
     );
     orders.forEach((o) =>
       ordersSheet.addRow({
-        id: o.id,
-        date: o.date,
-        mealType: o.mealType,
-        status: o.status,
+        id: sanitizeSpreadsheetValue(o.id),
+        date: sanitizeSpreadsheetValue(o.date),
+        mealType: sanitizeSpreadsheetValue(o.mealType),
+        status: sanitizeSpreadsheetValue(o.status),
         price: o.price,
       }),
     );
@@ -586,10 +702,10 @@ export class AutomationService {
     const subs = await subscriptionRepository.list();
     subs.forEach((s) =>
       subsSheet.addRow({
-        id: s.id,
-        customerId: s.customerId,
-        planTier: s.planTier,
-        status: s.status,
+        id: sanitizeSpreadsheetValue(s.id),
+        customerId: sanitizeSpreadsheetValue(s.customerId),
+        planTier: sanitizeSpreadsheetValue(s.planTier),
+        status: sanitizeSpreadsheetValue(s.status),
       }),
     );
 
@@ -616,15 +732,15 @@ export class AutomationService {
     );
     payments.forEach((p) =>
       paymentsSheet.addRow({
-        id: p.id,
-        customerId: p.customerId,
+        id: sanitizeSpreadsheetValue(p.id),
+        customerId: sanitizeSpreadsheetValue(p.customerId),
         amount: p.amount,
-        status: p.status,
-        date: (() => {
+        status: sanitizeSpreadsheetValue(p.status),
+        date: sanitizeSpreadsheetValue((() => {
           const parsed = parseFirestoreDate(p.createdAt);
           if (parsed) return getTodayInTimezone("Asia/Kolkata", parsed);
           return p.paymentDate || (p.createdAt ? String(p.createdAt) : "");
-        })(),
+        })()),
       }),
     );
 
@@ -646,7 +762,7 @@ export class AutomationService {
     ];
     monthAnalytics.forEach((a) =>
       revenueSheet.addRow({
-        date: a.date,
+        date: sanitizeSpreadsheetValue(a.date),
         rev: a.totalRevenue,
         cash: a.cashPayments,
         online: a.onlinePayments,
@@ -662,7 +778,7 @@ export class AutomationService {
     ];
     monthAnalytics.forEach((a) =>
       kitchenSheet.addRow({
-        date: a.date,
+        date: sanitizeSpreadsheetValue(a.date),
         b: a.breakfastCount,
         l: a.lunchCount,
         d: a.dinnerCount,
@@ -678,7 +794,7 @@ export class AutomationService {
     ];
     monthAnalytics.forEach((a) =>
       deliverySheet.addRow({
-        date: a.date,
+        date: sanitizeSpreadsheetValue(a.date),
         t: a.totalDeliveries,
         c: a.completedDeliveries,
         f: a.failedDeliveries,

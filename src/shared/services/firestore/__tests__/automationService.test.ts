@@ -103,7 +103,7 @@ describe("automationService", () => {
       ]);
 
       // When checking on 2026-09-20, endDate 2026-09-21 is tomorrow (1 day)
-      await automationService.checkSubscriptionExpiry("2026-09-20");
+      const res = await automationService.checkSubscriptionExpiry("2026-09-20");
 
       expect(notifySubscriptionRenewalReminder).toHaveBeenCalledWith(
         "cust-3",
@@ -111,6 +111,45 @@ describe("automationService", () => {
         1,
         "2026-09-21",
       );
+      expect(res).toEqual({ processed: 1, failed: 0, errors: [] });
+    });
+
+    it("surfaces per-item failures without throwing", async () => {
+      const { notifySubscriptionRenewalReminder } = await import("../notificationService");
+      vi.mocked(notifySubscriptionRenewalReminder).mockRejectedValueOnce(new Error("Notif failed"));
+
+      vi.mocked(subscriptionRepository.list).mockResolvedValue([
+        {
+          id: "sub-fail",
+          customerId: "cust-fail",
+          status: "active",
+          endDate: "2026-09-21",
+          autoRenew: false,
+        } as any,
+      ]);
+
+      const res = await automationService.checkSubscriptionExpiry("2026-09-20");
+      expect(res.failed).toBe(1);
+      expect(res.errors).toEqual([{ id: "sub-fail", error: "Notif failed" }]);
+    });
+  });
+
+  describe("per-item error surfacing in processScheduledPauses", () => {
+    it("records failing subscription updates in returned errors summary", async () => {
+      vi.mocked(subscriptionRepository.list).mockResolvedValue([
+        {
+          id: "sub-pause-err",
+          customerId: "cust-1",
+          status: "active",
+          pauseStartDate: "2026-09-20",
+          pauseEndDate: "2026-09-25",
+        } as any,
+      ]);
+      vi.mocked(subscriptionRepository.update).mockRejectedValueOnce(new Error("Write failed"));
+
+      const res = await automationService.processScheduledPauses("2026-09-20");
+      expect(res.failed).toBe(1);
+      expect(res.errors).toEqual([{ id: "sub-pause-err", error: "Write failed" }]);
     });
   });
 });

@@ -8,7 +8,11 @@ import { formatAllottedId } from "@/shared/utils/displayId";
  * A shared reference-data hook for fetching and mapping Zones, Partners, and Customers.
  * Highly reusable across Kitchen and Delivery modules to resolve IDs to display names.
  */
-export function useReferenceData(customerIds: string[] = []) {
+export function useReferenceData(
+  customerIds: string[] = [],
+  options?: { includePartners?: boolean },
+) {
+  const includePartners = options?.includePartners ?? true;
   // 1. Fetch Zones
   const zonesQuery = useQuery({
     queryKey: ["reference", "zones"],
@@ -34,6 +38,7 @@ export function useReferenceData(customerIds: string[] = []) {
         where("role", "==", "delivery_partner"),
         where("isActive", "==", true),
       ),
+    enabled: includePartners,
     staleTime: 10 * 60_000,
   });
 

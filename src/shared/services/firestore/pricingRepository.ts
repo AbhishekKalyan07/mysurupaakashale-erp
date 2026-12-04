@@ -145,8 +145,11 @@ export class PricingRepository extends BaseRepository<PricingConfiguration> {
     const all = await this.listAll();
     const targetScope = scope || "general";
 
-    // Filter matching scope (or "general" as fallback) where targetDate is within [effectiveFrom, effectiveTo]
+    // Filter active/scheduled matching scope (exclude archived/draft) where targetDate is within [effectiveFrom, effectiveTo]
     const candidates = all.filter((c) => {
+      if (c.status === "archived" || (c.status as string) === "draft") {
+        return false;
+      }
       const matchScope = (c.scope || "general") === targetScope;
       if (!matchScope) return false;
       const startsOnOrBefore = c.effectiveFrom <= targetDate;
@@ -190,17 +193,13 @@ export class PricingRepository extends BaseRepository<PricingConfiguration> {
       updatedAt: serverTimestamp() as unknown as Timestamp,
     };
 
-    // Update in-memory cache immediately
+    await this.create(completeConfig, id);
+
+    // Update in-memory cache only after Firestore persistence succeeds
     PricingRepository.cachedConfigurations = [
       completeConfig,
       ...PricingRepository.cachedConfigurations.filter((c) => c.id !== id),
     ];
-
-    try {
-      await this.create(completeConfig, id);
-    } catch {
-      // Allow in-memory fallback in tests
-    }
 
     return id;
   }
@@ -233,33 +232,25 @@ export class PricingRepository extends BaseRepository<PricingConfiguration> {
       updatedAt: serverTimestamp() as unknown as Timestamp,
     };
 
-    // Update cache
+    await this.update(id, {
+      ...updates,
+      updatedAt: serverTimestamp() as unknown as Timestamp,
+    });
+
+    // Update cache only after Firestore persistence succeeds
     PricingRepository.cachedConfigurations = PricingRepository.cachedConfigurations.map(
       (c) => (c.id === id ? updatedConfig : c),
     );
-
-    try {
-      await this.update(id, {
-        ...updates,
-        updatedAt: serverTimestamp() as unknown as Timestamp,
-      });
-    } catch {
-      // In-memory fallback
-    }
   }
 
   /**
    * Delete or archive a pricing configuration.
    */
   async deletePricingConfiguration(id: string): Promise<void> {
+    await this.delete(id);
     PricingRepository.cachedConfigurations = PricingRepository.cachedConfigurations.filter(
       (c) => c.id !== id,
     );
-    try {
-      await this.delete(id);
-    } catch {
-      // In-memory fallback
-    }
   }
 }
 

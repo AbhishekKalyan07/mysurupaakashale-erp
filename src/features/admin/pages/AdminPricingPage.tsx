@@ -22,6 +22,7 @@ import {
   Layers,
 } from "lucide-react";
 import type { PricingConfiguration } from "@/shared/types";
+import { normalizeBasePricingMatrix } from "@/shared/services/business/pricingService";
 
 export function AdminPricingPage() {
   const today = getTodayIST();
@@ -43,28 +44,38 @@ export function AdminPricingPage() {
   const [dinner, setDinner] = useState(85);
   const [breakfastLunch, setBreakfastLunch] = useState<number | "">("");
   const [lunchDinner, setLunchDinner] = useState<number | "">("");
+  const [breakfastDinner, setBreakfastDinner] = useState<number | "">("");
   const [fullDay, setFullDay] = useState<number | "">("");
 
   if (isLoading) return <LoadingScreen message="Loading pricing configurations..." />;
   if (error) return <ErrorState title="Failed to load pricing" onRetry={() => refetch()} />;
 
-  const activeConfigs = configs.filter(
+  const eligibleConfigs = configs.filter(
+    (c) => c.status !== "archived" && (c.status as string) !== "draft",
+  );
+  const activeConfigs = eligibleConfigs.filter(
     (c) => c.effectiveFrom <= today && (!c.effectiveTo || c.effectiveTo >= today),
   );
-  const scheduledConfigs = configs.filter((c) => c.effectiveFrom > today);
-  const pastConfigs = configs.filter((c) => c.effectiveTo && c.effectiveTo < today);
+  const scheduledConfigs = eligibleConfigs.filter((c) => c.effectiveFrom > today);
+  const pastConfigs = configs.filter(
+    (c) => c.status === "archived" || (c.effectiveTo && c.effectiveTo < today),
+  );
 
-  const handleOpenCreateModal = () => {
+  const handleOpenCreateModal = (seedConfig?: PricingConfiguration) => {
+    const hydrated = seedConfig
+      ? normalizeBasePricingMatrix(seedConfig.pricing)
+      : null;
     setName("");
-    setScope("general");
+    setScope(seedConfig?.scope || "general");
     setEffectiveFrom("");
     setEffectiveTo("");
-    setBreakfast(60);
-    setLunch(85);
-    setDinner(85);
-    setBreakfastLunch("");
-    setLunchDinner("");
-    setFullDay("");
+    setBreakfast(hydrated ? hydrated.breakfast : 60);
+    setLunch(hydrated ? hydrated.lunch : 85);
+    setDinner(hydrated ? hydrated.dinner : 85);
+    setBreakfastLunch(hydrated ? hydrated.breakfast_lunch : "");
+    setLunchDinner(hydrated ? hydrated.lunch_dinner : "");
+    setBreakfastDinner(hydrated ? hydrated.breakfast_dinner : "");
+    setFullDay(hydrated ? hydrated.breakfast_lunch_dinner : "");
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -94,8 +105,22 @@ export function AdminPricingPage() {
 
     const bl = breakfastLunch !== "" ? Number(breakfastLunch) : b + l;
     const ld = lunchDinner !== "" ? Number(lunchDinner) : l + d;
-    const bd = b + d;
+    const bd = breakfastDinner !== "" ? Number(breakfastDinner) : b + d;
     const bld = fullDay !== "" ? Number(fullDay) : b + l + d;
+
+    if (
+      isNaN(bl) ||
+      bl < 0 ||
+      isNaN(ld) ||
+      ld < 0 ||
+      isNaN(bd) ||
+      bd < 0 ||
+      isNaN(bld) ||
+      bld < 0
+    ) {
+      setFormError("All combo prices must be non-negative numbers.");
+      return;
+    }
 
     try {
       await createMutation.mutateAsync({
@@ -105,13 +130,19 @@ export function AdminPricingPage() {
         effectiveTo: effectiveTo ? effectiveTo : null,
         status: effectiveFrom > today ? "scheduled" : "active",
         pricing: {
-          breakfast: b,
-          lunch: l,
-          dinner: d,
-          breakfast_lunch: bl,
-          lunch_dinner: ld,
-          breakfast_dinner: bd,
-          breakfast_lunch_dinner: bld,
+          standard: {
+            meals: {
+              breakfast: b,
+              lunch: l,
+              dinner: d,
+            },
+            combos: {
+              breakfast_lunch: bl,
+              lunch_dinner: ld,
+              breakfast_dinner: bd,
+              all_three: bld,
+            },
+          },
         },
         createdBy: "admin",
         updatedBy: "admin",
@@ -144,7 +175,7 @@ export function AdminPricingPage() {
           <Button
             variant="primary"
             size="sm"
-            onClick={handleOpenCreateModal}
+            onClick={() => handleOpenCreateModal(activeConfigs[0])}
             className="flex items-center gap-1.5 h-9"
           >
             <Plus size={16} />
@@ -228,7 +259,9 @@ export function AdminPricingPage() {
           </div>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
-            {scheduledConfigs.map((cfg) => (
+            {scheduledConfigs.map((cfg) => {
+              const normalized = normalizeBasePricingMatrix(cfg.pricing);
+              return (
               <Card key={cfg.id} className="p-4 border-secondary/30 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -262,23 +295,24 @@ export function AdminPricingPage() {
                 <div className="grid grid-cols-4 gap-2 pt-2 border-t border-border/60 text-center">
                   <div>
                     <span className="text-[10px] text-text-muted block">Bkfst</span>
-                    <span className="text-xs font-bold font-mono">₹{cfg.pricing.breakfast}</span>
+                    <span className="text-xs font-bold font-mono">₹{normalized.breakfast}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-text-muted block">Lunch</span>
-                    <span className="text-xs font-bold font-mono">₹{cfg.pricing.lunch}</span>
+                    <span className="text-xs font-bold font-mono">₹{normalized.lunch}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-text-muted block">Dinner</span>
-                    <span className="text-xs font-bold font-mono">₹{cfg.pricing.dinner}</span>
+                    <span className="text-xs font-bold font-mono">₹{normalized.dinner}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-text-muted block">Combo</span>
-                    <span className="text-xs font-bold font-mono">₹{cfg.pricing.breakfast_lunch_dinner}</span>
+                    <span className="text-xs font-bold font-mono">₹{normalized.breakfast_lunch_dinner}</span>
                   </div>
                 </div>
               </Card>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -428,7 +462,7 @@ export function AdminPricingPage() {
                 <span className="text-xs font-bold text-primary block mb-2 font-display">
                   Bundle Combos (Optional Custom Rate)
                 </span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
                     <label className="text-[10px] text-text-muted block mb-1 truncate">
                       Bkfst+Lunch
@@ -440,7 +474,7 @@ export function AdminPricingPage() {
                       placeholder={`₹${breakfast + lunch}`}
                       value={breakfastLunch}
                       onChange={(e) =>
-                        setBreakfastLunch(e.target.value ? Number(e.target.value) : "")
+                        setBreakfastLunch(e.target.value !== "" ? Number(e.target.value) : "")
                       }
                       className="w-full h-10 px-2 rounded-xl border border-border bg-card text-sm font-mono text-center"
                     />
@@ -456,7 +490,23 @@ export function AdminPricingPage() {
                       placeholder={`₹${lunch + dinner}`}
                       value={lunchDinner}
                       onChange={(e) =>
-                        setLunchDinner(e.target.value ? Number(e.target.value) : "")
+                        setLunchDinner(e.target.value !== "" ? Number(e.target.value) : "")
+                      }
+                      className="w-full h-10 px-2 rounded-xl border border-border bg-card text-sm font-mono text-center"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-text-muted block mb-1 truncate">
+                      Bkfst+Dinner
+                    </label>
+                    <input
+                      type="number"
+                      name="breakfast_dinner"
+                      min="0"
+                      placeholder={`₹${breakfast + dinner}`}
+                      value={breakfastDinner}
+                      onChange={(e) =>
+                        setBreakfastDinner(e.target.value !== "" ? Number(e.target.value) : "")
                       }
                       className="w-full h-10 px-2 rounded-xl border border-border bg-card text-sm font-mono text-center"
                     />
@@ -472,7 +522,7 @@ export function AdminPricingPage() {
                       placeholder={`₹${breakfast + lunch + dinner}`}
                       value={fullDay}
                       onChange={(e) =>
-                        setFullDay(e.target.value ? Number(e.target.value) : "")
+                        setFullDay(e.target.value !== "" ? Number(e.target.value) : "")
                       }
                       className="w-full h-10 px-2 rounded-xl border border-border bg-card text-sm font-mono text-center"
                     />

@@ -299,7 +299,8 @@ export function KitchenProductionTable({
                 ? zoneMap.get(order.zoneId) || order.zoneId
                 : undefined;
               const partner = order.deliveryPartnerId
-                ? partnerMap.get(order.deliveryPartnerId) ||
+                ? order.driverName ||
+                  partnerMap.get(order.deliveryPartnerId) ||
                   formatAllottedId(
                     undefined,
                     order.deliveryPartnerId,

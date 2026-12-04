@@ -14,9 +14,71 @@ import {
 import { serverTimestamp } from "firebase/firestore";
 import { queryClient } from "@/shared/lib/queryClient";
 import { userRepository } from "@/shared/services/firestore/userRepository";
-import type { UserProfile } from "@/shared/types";
 import { doc, updateDoc, arrayRemove } from "firebase/firestore";
 import { db, auth } from "@/shared/lib/firebase";
+
+export type AuthTransactionKind = "email" | "google";
+
+let nextAuthTransactionId = 1;
+const activeAuthTransactions = new Map<number, AuthTransactionKind>();
+const authTransactionListeners = new Set<(settledId?: number) => void>();
+
+export function isAuthTransactionPending(kind?: AuthTransactionKind): boolean {
+  if (!kind) {
+    return activeAuthTransactions.size > 0;
+  }
+  for (const txKind of activeAuthTransactions.values()) {
+    if (txKind === kind) return true;
+  }
+  return false;
+}
+
+export function getPendingAuthTransactionIds(
+  kind?: AuthTransactionKind,
+): number[] {
+  const ids: number[] = [];
+  for (const [id, txKind] of activeAuthTransactions.entries()) {
+    if (!kind || txKind === kind) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+export function subscribeAuthTransaction(
+  listener: (settledId?: number) => void,
+): () => void {
+  authTransactionListeners.add(listener);
+  return () => {
+    authTransactionListeners.delete(listener);
+  };
+}
+
+async function runAuthTransaction<T>(
+  kind: AuthTransactionKind,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const txId = nextAuthTransactionId++;
+  activeAuthTransactions.set(txId, kind);
+  try {
+    try {
+      const firebaseMod = await import("@/shared/lib/firebase");
+      if (typeof firebaseMod.waitForFirestoreReady === "function") {
+        await firebaseMod.waitForFirestoreReady();
+      }
+    } catch {
+      // Proceed if firebase module mock does not expose waitForFirestoreReady
+    }
+    return await fn();
+  } finally {
+    activeAuthTransactions.delete(txId);
+    authTransactionListeners.forEach((listener) => {
+      try {
+        listener(txId);
+      } catch {}
+    });
+  }
+}
 
 const ERROR_MESSAGES: Record<string, string> = {
   "auth/invalid-email": "That email address doesn't look right.",
@@ -70,44 +132,61 @@ export async function signIn(
 ): Promise<UserCredential> {
   return signInWithEmailAndPassword(auth, email, password);
 }
-export async function signInWithGoogle(): Promise<UserCredential | void> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters?.({ prompt: "select_account" });
+function isIOSOrIPadOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/iphone|ipad|ipod/i.test(ua)) return true;
+  // iPadOS 13+ desktop mode reports Macintosh with multi-touch points.
+  if (/macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return true;
+  return false;
+}
 
-  // Standalone installed PWAs on iOS can drop popup references, so redirect is safer there.
-  // On regular mobile and desktop browsers, signInWithPopup avoids the third-party cookie
-  // and storage partitioning restrictions that cause signInWithRedirect to drop credentials
-  // when using a custom hosting domain (e.g. app.mysurupaakashale.in).
-  const isPWA =
-    typeof window !== "undefined" &&
+function shouldUseGoogleRedirect(): boolean {
+  if (typeof window === "undefined") return false;
+  const isStandaloneMatchMedia =
     typeof window.matchMedia === "function" &&
     window.matchMedia("(display-mode: standalone)").matches;
+  const isIOSStandalone = Boolean(
+    (window.navigator as { standalone?: boolean } | undefined)?.standalone,
+  );
+  return isStandaloneMatchMedia || isIOSStandalone || isIOSOrIPadOS();
+}
 
-  if (isPWA) {
-    await signInWithRedirect(auth, provider);
-    return;
-  }
+export async function signInWithGoogle(): Promise<UserCredential | void> {
+  return runAuthTransaction("google", async () => {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters?.({ prompt: "select_account" });
 
-  try {
-    const credential = await signInWithPopup(auth, provider);
-    await finishGoogleLogin(credential.user);
-    return credential;
-  } catch (error: any) {
-    // If popup was blocked by browser policy or unsupported in the current context,
-    // gracefully fall back to redirect.
-    if (
-      error?.code === "auth/popup-blocked" ||
-      error?.code === "auth/operation-not-supported-in-this-environment"
-    ) {
-      console.warn(
-        "[auth] signInWithPopup blocked or unsupported, falling back to redirect:",
-        error,
-      );
+    // Standalone PWAs (including iOS navigator.standalone) and iOS/iPadOS WebKit browsers
+    // drop popup window references or block async post-await window.open(), causing
+    // signInWithPopup to stall or fail. Same-origin authDomain in firebase.ts enables
+    // first-party redirect cookies so signInWithRedirect + getRedirectResult() succeeds.
+    if (shouldUseGoogleRedirect()) {
       await signInWithRedirect(auth, provider);
       return;
     }
-    throw error;
-  }
+
+    try {
+      const credential = await signInWithPopup(auth, provider);
+      await finishGoogleLogin(credential.user);
+      return credential;
+    } catch (error: any) {
+      // If popup was blocked by browser policy or unsupported in the current context,
+      // gracefully fall back to redirect.
+      if (
+        error?.code === "auth/popup-blocked" ||
+        error?.code === "auth/operation-not-supported-in-this-environment"
+      ) {
+        console.warn(
+          "[auth] signInWithPopup blocked or unsupported, falling back to redirect:",
+          error,
+        );
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      throw error;
+    }
+  });
 }
 
 /** Processes a completed Google Sign In (from either popup or redirect). */
@@ -115,14 +194,9 @@ async function finishGoogleLogin(user: import("firebase/auth").User) {
   const profile = await userRepository.getById(user.uid);
 
   if (!profile) {
-    const displayId = await userRepository.generateNextDisplayId(
-      "customer",
-      user.displayName || "Google User",
-    );
-
-    await userRepository.create(
-      {
-        displayId,
+    await userRepository.createCustomerProfileWithDisplayId({
+      uid: user.uid,
+      profileData: {
         role: "customer",
         fullName: user.displayName || "Google User",
         email: user.email || "",
@@ -137,23 +211,28 @@ async function finishGoogleLogin(user: import("firebase/auth").User) {
         emailVerified: user.emailVerified,
         googleConnected: true,
         passwordCreated: false,
-      } as Omit<UserProfile, "id">,
-      user.uid,
-    );
+      },
+    });
   } else {
-    const updates: Record<string, any> = {};
-    if (!profile.displayId) {
-      updates.displayId = await userRepository.generateNextDisplayId(
-        profile.role || "customer",
+    const extraUpdates: Record<string, any> = {};
+    if (!profile.googleConnected) {
+      extraUpdates.googleConnected = true;
+    }
+    if (!profile.displayId && (!profile.role || profile.role === "customer")) {
+      await userRepository.assignMissingCustomerDisplayId(user.uid, extraUpdates);
+    } else if (!profile.displayId) {
+      const displayId = await userRepository.generateNextDisplayId(
+        profile.role,
         profile.fullName || user.displayName || "Google User",
       );
-    }
-    if (!profile.googleConnected) {
-      updates.googleConnected = true;
-    }
-    if (Object.keys(updates).length > 0) {
-      updates.updatedAt = serverTimestamp() as unknown as Timestamp;
-      await userRepository.update(user.uid, updates as any);
+      await userRepository.update(user.uid, {
+        ...extraUpdates,
+        displayId,
+        updatedAt: serverTimestamp() as unknown as Timestamp,
+      } as any);
+    } else if (Object.keys(extraUpdates).length > 0) {
+      extraUpdates.updatedAt = serverTimestamp() as unknown as Timestamp;
+      await userRepository.update(user.uid, extraUpdates as any);
     }
   }
 }
@@ -165,11 +244,13 @@ async function finishGoogleLogin(user: import("firebase/auth").User) {
  * Returns the resolved UserCredential if a redirect was completed, or null otherwise.
  */
 export async function handleGoogleRedirectResult(): Promise<UserCredential | null> {
-  const credential = await getRedirectResult(auth);
-  if (credential?.user) {
-    await finishGoogleLogin(credential.user);
-  }
-  return credential;
+  return runAuthTransaction("google", async () => {
+    const credential = await getRedirectResult(auth);
+    if (credential?.user) {
+      await finishGoogleLogin(credential.user);
+    }
+    return credential;
+  });
 }
 
 /**
@@ -187,78 +268,65 @@ export async function signUpCustomer(
   fullName: string,
   phone: string,
 ): Promise<UserCredential> {
-  const credential = await createUserWithEmailAndPassword(
-    auth,
-    email,
-    password,
-  );
-
-  try {
-    const { doc } = await import("firebase/firestore");
-    const { db } = await import("@/shared/lib/firebase");
-
-    const phoneDocRef = doc(db, "userPhones", phone);
-
-    // Set display name so backend ID generation can use it securely
-    await updateProfile(credential.user, { displayName: fullName });
-
-    const displayId = await userRepository.generateNextDisplayId(
-      "customer",
-      fullName,
+  return runAuthTransaction("email", async () => {
+    const credential = await createUserWithEmailAndPassword(
+      auth,
+      email,
+      password,
     );
 
-    const userDocRef = doc(db, "users", credential.user.uid);
-
-    const { writeBatch } = await import("firebase/firestore");
-    const batch = writeBatch(db);
-    batch.set(phoneDocRef, { uid: credential.user.uid });
-    batch.set(userDocRef, {
-      displayId,
-      role: "customer",
-      fullName,
-      email,
-      phone,
-      photoUrl: null,
-      isActive: true,
-      addresses: [],
-      addressIds: [],
-      defaultAddressId: null,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      emailVerified: credential.user.emailVerified,
-      googleConnected: false,
-      passwordCreated: true,
-      id: credential.user.uid,
-    });
-
     try {
-      await batch.commit();
-    } catch (e: any) {
-      if (e.code === "permission-denied") {
-        throw new Error(
-          "An account with this mobile number already exists — try signing in instead.",
-        );
+      // Set display name so backend ID generation can use it securely
+      await updateProfile(credential.user, { displayName: fullName });
+
+      try {
+        await userRepository.createCustomerProfileWithDisplayId({
+          uid: credential.user.uid,
+          phoneRegistry: { phone, uid: credential.user.uid },
+          profileData: {
+            role: "customer",
+            fullName,
+            email,
+            phone,
+            photoUrl: null,
+            isActive: true,
+            addresses: [],
+            addressIds: [],
+            defaultAddressId: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            emailVerified: credential.user.emailVerified,
+            googleConnected: false,
+            passwordCreated: true,
+          },
+        });
+      } catch (e: any) {
+        if (e.code === "permission-denied") {
+          throw new Error(
+            "An account with this mobile number already exists — try signing in instead.",
+          );
+        }
+        throw e;
       }
-      throw e;
+    } catch (error) {
+      console.error("Failed to initialize customer profile:", error);
+      try {
+        await credential.user.delete();
+      } catch (cleanupError) {
+        console.error(
+          "Failed to clean up auth user after failed initialization:",
+          cleanupError,
+        );
+        console.error(
+          `ORPHANED_AUTH_ACCOUNT: UID ${credential.user.uid} was created but profile initialization failed and account deletion failed. Manual server-side reconciliation required.`,
+        );
+        await firebaseSignOut(auth);
+      }
+      throw error;
     }
-  } catch (error) {
-    console.error("Failed to initialize customer profile:", error);
-    try {
-      await credential.user.delete();
-    } catch (cleanupError) {
-      console.error(
-        "Failed to clean up auth user after failed initialization:",
-        cleanupError,
-      );
-      console.error(
-        `ORPHANED_AUTH_ACCOUNT: UID ${credential.user.uid} was created but profile initialization failed and account deletion failed. Manual server-side reconciliation required.`,
-      );
-      await firebaseSignOut(auth);
-    }
-    throw error;
-  }
 
-  return credential;
+    return credential;
+  });
 }
 
 export async function signOutUser(): Promise<void> {
@@ -291,7 +359,9 @@ export async function signOutUser(): Promise<void> {
       }
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k));
-    sessionStorage.clear();
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.clear();
+    }
   } catch {}
 
   try {
@@ -299,6 +369,15 @@ export async function signOutUser(): Promise<void> {
   } catch {}
   queryClient.clear();
   await firebaseSignOut(auth);
+
+  try {
+    const firebaseMod = await import("@/shared/lib/firebase");
+    if (typeof firebaseMod.clearFirestorePersistence === "function") {
+      await firebaseMod.clearFirestorePersistence();
+    }
+  } catch (err) {
+    console.warn("[auth] Failed to clear Firestore persistence on signout:", err);
+  }
 }
 
 export async function resetPassword(email: string): Promise<void> {
@@ -306,12 +385,14 @@ export async function resetPassword(email: string): Promise<void> {
 }
 
 export async function authenticateWithGoogleForSignup() {
-  const { GoogleAuthProvider, signInWithPopup } = await import("firebase/auth");
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters?.({ prompt: "select_account" });
-  const credential = await signInWithPopup(auth, provider);
-  const profile = await userRepository.getById(credential.user.uid);
-  return { user: credential.user, exists: !!profile };
+  return runAuthTransaction("google", async () => {
+    const { GoogleAuthProvider, signInWithPopup } = await import("firebase/auth");
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters?.({ prompt: "select_account" });
+    const credential = await signInWithPopup(auth, provider);
+    const profile = await userRepository.getById(credential.user.uid);
+    return { user: credential.user, exists: !!profile };
+  });
 }
 
 export async function signUpWithGoogle(
@@ -319,71 +400,59 @@ export async function signUpWithGoogle(
   phone: string,
   password: string,
 ): Promise<void> {
-  try {
-    const { doc } = await import("firebase/firestore");
-    const { EmailAuthProvider, linkWithCredential } =
-      await import("firebase/auth");
-    const { db } = await import("@/shared/lib/firebase");
-
-    const phoneDocRef = doc(db, "userPhones", phone);
-
-    if (!user.email) {
-      throw new Error("Google account is missing an email address.");
-    }
-    const emailCred = EmailAuthProvider.credential(user.email, password);
-    await linkWithCredential(user, emailCred);
-
-    const displayId = await userRepository.generateNextDisplayId(
-      "customer",
-      user.displayName || "Google User",
-    );
-
-    const userDocRef = doc(db, "users", user.uid);
-
-    const { writeBatch } = await import("firebase/firestore");
-    const batch = writeBatch(db);
-    batch.set(phoneDocRef, { uid: user.uid });
-    batch.set(userDocRef, {
-      displayId,
-      role: "customer",
-      fullName: user.displayName || "Google User",
-      email: user.email,
-      phone: phone,
-      photoUrl: user.photoURL || null,
-      isActive: true,
-      addresses: [],
-      addressIds: [],
-      defaultAddressId: null,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      emailVerified: user.emailVerified,
-      googleConnected: true,
-      passwordCreated: true,
-      id: user.uid,
-    });
-
+  return runAuthTransaction("google", async () => {
     try {
-      await batch.commit();
-    } catch (e: any) {
-      if (e.code === "permission-denied") {
-        throw new Error("An account with this mobile number already exists.");
+      const { EmailAuthProvider, linkWithCredential } =
+        await import("firebase/auth");
+
+      if (!user.email) {
+        throw new Error("Google account is missing an email address.");
       }
-      throw e;
+      const emailCred = EmailAuthProvider.credential(user.email, password);
+      await linkWithCredential(user, emailCred);
+
+      try {
+        await userRepository.createCustomerProfileWithDisplayId({
+          uid: user.uid,
+          phoneRegistry: { phone, uid: user.uid },
+          profileData: {
+            role: "customer",
+            fullName: user.displayName || "Google User",
+            email: user.email,
+            phone: phone,
+            photoUrl: user.photoURL || null,
+            isActive: true,
+            addresses: [],
+            addressIds: [],
+            defaultAddressId: null,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            emailVerified: user.emailVerified,
+            googleConnected: true,
+            passwordCreated: true,
+          },
+        });
+      } catch (e: any) {
+        if (e.code === "permission-denied") {
+          throw new Error("An account with this mobile number already exists.");
+        }
+        throw e;
+      }
+    } catch (error) {
+      console.error("Failed to initialize Google customer profile:", error);
+      const { signOut: firebaseSignOut } = await import("firebase/auth");
+      try {
+        await user.delete();
+      } catch (cleanupError) {
+        console.error(
+          `ORPHANED_AUTH_ACCOUNT: UID ${user.uid} was created but profile initialization failed and account deletion failed. Manual server-side reconciliation required.`,
+          cleanupError,
+        );
+        await firebaseSignOut(auth);
+      }
+      throw error;
     }
-  } catch (error) {
-    console.error("Failed to initialize Google customer profile:", error);
-    const { signOut: firebaseSignOut } = await import("firebase/auth");
-    try {
-      await user.delete();
-    } catch (cleanupError) {
-      console.error(
-        `ORPHANED_AUTH_ACCOUNT: UID ${user.uid} was created but profile initialization failed and account deletion failed. Manual server-side reconciliation required.`,
-        cleanupError,
-      );
-      await firebaseSignOut(auth);
-    }
-    throw error;
-  }
+  });
 }
 
 export async function cancelGoogleSignup(user: any): Promise<void> {

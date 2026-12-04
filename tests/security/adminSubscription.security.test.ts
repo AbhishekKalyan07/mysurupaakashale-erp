@@ -1199,6 +1199,57 @@ withEmulator('🔐 Phase E3 — Admin-Assisted Subscription Security Rules', () 
     );
   });
 
+  it('ALLOW/DENY (R3.7): Unchanged latestPaymentId activates pending_payment subscription only when payment transitions from pending to verified (blocks replay)', async (ctx) => {
+    if (!env) return ctx.skip();
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'subscriptions', 'sub-unchanged-pending-pay'), makeValidSubscription('sub-unchanged-pending-pay', CUSTOMER_A_UID, {
+        status: 'pending_payment',
+        latestPaymentId: 'pay-same-id-pending',
+      }));
+      await setDoc(doc(db, 'payments', 'pay-same-id-pending'), {
+        id: 'pay-same-id-pending',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-unchanged-pending-pay',
+        amount: 1000,
+        status: 'pending',
+      });
+
+      await setDoc(doc(db, 'subscriptions', 'sub-renew-replay'), makeValidSubscription('sub-renew-replay', CUSTOMER_A_UID, {
+        status: 'pending_payment',
+        latestPaymentId: 'pay-old-verified',
+      }));
+      await setDoc(doc(db, 'payments', 'pay-old-verified'), {
+        id: 'pay-old-verified',
+        customerId: CUSTOMER_A_UID,
+        subscriptionId: 'sub-renew-replay',
+        amount: 1000,
+        status: 'verified',
+      });
+    });
+
+    const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+
+    // Negative replay: sub-renew-replay already has latestPaymentId pointing to an already-verified payment -> DENY
+    await assertFails(
+      updateDoc(doc(adminDb, 'subscriptions', 'sub-renew-replay'), {
+        status: 'active',
+        latestPaymentId: 'pay-old-verified',
+        updatedAt: new Date(),
+      }),
+    );
+
+    // Positive: atomic batch verifies pending payment while activating subscription with unchanged latestPaymentId -> ALLOW
+    const batch = writeBatch(adminDb);
+    batch.update(doc(adminDb, 'payments', 'pay-same-id-pending'), { status: 'verified' });
+    batch.update(doc(adminDb, 'subscriptions', 'sub-unchanged-pending-pay'), {
+      status: 'active',
+      latestPaymentId: 'pay-same-id-pending',
+      updatedAt: new Date(),
+    });
+    await assertSucceeds(batch.commit());
+  });
+
   it('DENY: Paid activation fails if payment is not verified', async (ctx) => {
     if (!env) return ctx.skip();
     await env.withSecurityRulesDisabled(async (context) => {
@@ -1665,6 +1716,48 @@ withEmulator('🔐 Phase E3 — Admin-Assisted Subscription Security Rules', () 
       timestamp: new Date(),
     });
     await assertFails(batch.commit());
+  });
+
+  it('ALLOW: Repeated unpaid activation with unchanged startDate succeeds using monotonic unpaidActivationCount suffix', async (ctx) => {
+    if (!env) return ctx.skip();
+    const firstAuditId = 'unpaid_act_sub-repeat-unpaid_2026-10-01_1';
+    const secondAuditId = 'unpaid_act_sub-repeat-unpaid_2026-10-01_2';
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'subscriptions', 'sub-repeat-unpaid'), makeValidSubscription('sub-repeat-unpaid', CUSTOMER_A_UID, {
+        status: 'pending_payment',
+        latestPaymentId: null,
+        unpaidActivationCount: 1,
+      }));
+      await setDoc(doc(db, 'auditLogs', firstAuditId), {
+        action: 'admin_subscription_unpaid_activation',
+        performedBy: ADMIN_UID,
+        performedByRole: 'admin',
+        entityType: 'subscription',
+        entityId: 'sub-repeat-unpaid',
+        details: { customerId: CUSTOMER_A_UID, unpaidConfirmed: true },
+        timestamp: new Date(),
+      });
+    });
+
+    const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
+    const batch = writeBatch(adminDb);
+    batch.update(doc(adminDb, 'subscriptions', 'sub-repeat-unpaid'), {
+      status: 'active',
+      unpaidActivationCount: 2,
+      updatedAt: new Date(),
+    });
+    batch.set(doc(adminDb, 'auditLogs', secondAuditId), {
+      action: 'admin_subscription_unpaid_activation',
+      performedBy: ADMIN_UID,
+      performedByRole: 'admin',
+      entityType: 'subscription',
+      entityId: 'sub-repeat-unpaid',
+      details: { customerId: CUSTOMER_A_UID, unpaidConfirmed: true },
+      timestamp: new Date(),
+    });
+
+    await assertSucceeds(batch.commit());
   });
 
   it('DENY: Customer cannot transition pending_payment subscription to active directly', async (ctx) => {

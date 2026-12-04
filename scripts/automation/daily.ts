@@ -61,6 +61,10 @@ async function runDailyTasks() {
     todayStr = rawTarget;
     console.log(`[Daily Automation] Using manual TARGET_DATE override: ${todayStr}`);
   }
+  const yesterdayStr = getTodayInTimezone(
+    'Asia/Kolkata',
+    new Date(new Date(`${todayStr}T12:00:00+05:30`).getTime() - 86_400_000)
+  );
 
   try {
     console.log('--- Starting Daily Automation Tasks ---');
@@ -106,12 +110,24 @@ async function runDailyTasks() {
 
     console.log(`2. Processing scheduled pauses and resumes for ${todayStr}...`);
     try {
-      await automationService.processScheduledPauses(todayStr);
-      metrics.push({
-        name: '⏸️ Pauses & Resumes',
-        status: 'SUCCESS',
-        details: 'Scheduled pauses and resumes updated',
-      });
+      const pauseRes = await automationService.processScheduledPauses(todayStr);
+      if (pauseRes && pauseRes.failed > 0) {
+        const failDetail = `${pauseRes.failed} failed (${pauseRes.errors.map((err) => `${err.id}: ${err.error}`).join('; ')})`;
+        console.error(`[Daily Automation] Pauses & Resumes item failures: ${failDetail}`);
+        errors.push(new Error(`Scheduled pauses/resumes failed for ${pauseRes.failed} item(s)`));
+        hasErrors = true;
+        metrics.push({
+          name: '⏸️ Pauses & Resumes',
+          status: 'FAILED',
+          details: failDetail,
+        });
+      } else {
+        metrics.push({
+          name: '⏸️ Pauses & Resumes',
+          status: 'SUCCESS',
+          details: `Scheduled pauses and resumes updated (${pauseRes?.processed ?? 0} processed)`,
+        });
+      }
     } catch (e) {
       console.error('Error in Pauses/Resumes:', e);
       errors.push(e as Error);
@@ -125,12 +141,24 @@ async function runDailyTasks() {
 
     console.log(`3. Processing pending unskip requests...`);
     try {
-      await automationService.processUnskipRequests();
-      metrics.push({
-        name: '↩️ Unskip Requests',
-        status: 'SUCCESS',
-        details: 'Pending unskip requests processed',
-      });
+      const unskipRes = await automationService.processUnskipRequests();
+      if (unskipRes && unskipRes.failed > 0) {
+        const failDetail = `${unskipRes.failed} failed (${unskipRes.errors.map((err) => `${err.id}: ${err.error}`).join('; ')})`;
+        console.error(`[Daily Automation] Unskip Requests item failures: ${failDetail}`);
+        errors.push(new Error(`Unskip requests failed for ${unskipRes.failed} item(s)`));
+        hasErrors = true;
+        metrics.push({
+          name: '↩️ Unskip Requests',
+          status: 'FAILED',
+          details: failDetail,
+        });
+      } else {
+        metrics.push({
+          name: '↩️ Unskip Requests',
+          status: 'SUCCESS',
+          details: `Pending unskip requests processed (${unskipRes?.processed ?? 0} processed)`,
+        });
+      }
     } catch (e) {
       console.error('Error in Unskip Requests:', e);
       errors.push(e as Error);
@@ -226,13 +254,13 @@ async function runDailyTasks() {
       });
     }
 
-    console.log(`5. Generating Daily Summary (Sales, Kitchen, Delivery) for ${todayStr}...`);
+    console.log(`5. Generating Daily Summary (Sales, Kitchen, Delivery) for completed day ${yesterdayStr}...`);
     try {
-      await automationService.generateDailySummary(todayStr);
+      await automationService.generateDailySummary(yesterdayStr);
       metrics.push({
         name: '📊 Daily Summary',
         status: 'SUCCESS',
-        details: `Summary generated for ${todayStr}`,
+        details: `Summary generated for ${yesterdayStr}`,
       });
     } catch (e) {
       console.error('Error in Daily Summary:', e);
@@ -247,12 +275,24 @@ async function runDailyTasks() {
 
     console.log(`6. Checking for expiring subscriptions for ${todayStr}...`);
     try {
-      await automationService.checkSubscriptionExpiry(todayStr);
-      metrics.push({
-        name: '⏳ Subscription Expiry',
-        status: 'SUCCESS',
-        details: 'Expiry notifications and state transitions evaluated',
-      });
+      const expiryRes = await automationService.checkSubscriptionExpiry(todayStr);
+      if (expiryRes && expiryRes.failed > 0) {
+        const failDetail = `${expiryRes.failed} failed (${expiryRes.errors.map((err) => `${err.id}: ${err.error}`).join('; ')})`;
+        console.error(`[Daily Automation] Subscription Expiry item failures: ${failDetail}`);
+        errors.push(new Error(`Subscription expiry check failed for ${expiryRes.failed} item(s)`));
+        hasErrors = true;
+        metrics.push({
+          name: '⏳ Subscription Expiry',
+          status: 'FAILED',
+          details: failDetail,
+        });
+      } else {
+        metrics.push({
+          name: '⏳ Subscription Expiry',
+          status: 'SUCCESS',
+          details: `Expiry notifications and state transitions evaluated (${expiryRes?.processed ?? 0} processed)`,
+        });
+      }
     } catch (e) {
       console.error('Error in Subscription Expiry:', e);
       errors.push(e as Error);

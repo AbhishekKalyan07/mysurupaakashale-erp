@@ -122,7 +122,7 @@ async function resetUserCounters() {
 }
 
 const collectionsToClear = [
-  { name: 'users', subs: ['addresses'] },
+  { name: 'users', subs: ['addresses', 'ledger'] },
   { name: 'userPhones', subs: [] },
   { name: 'subscriptions', subs: ['skips'] },
   { name: 'orders', subs: ['workflowHistory'] },

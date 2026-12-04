@@ -15,7 +15,7 @@ import * as path from "path";
  * Seeds representative LEGACY customers (MP-A001 / MP-P001 / MP-R001) with real
  * Firebase Auth users, runs the real migration function, then verifies identity,
  * ownership, historical snapshots, counter continuity, and that the real
- * generateNextDisplayId() (client SDK, security rules enforced) yields MP-004.
+ * createCustomerProfileWithDisplayId() (client SDK, security rules enforced) yields MP-004.
  */
 process.env.FIREBASE_AUTH_EMULATOR_HOST =
   process.env.FIREBASE_AUTH_EMULATOR_HOST || "127.0.0.1:9099";
@@ -215,18 +215,58 @@ describe("Legacy customer ID migration — real emulator data", () => {
     expect((await adb.collection("settings").doc("userCounters").get()).data()?.customer).toBe(3);
   });
 
-  it("J. REAL generateNextDisplayId() (client SDK + security rules) gives the next new customer MP-004", async () => {
-    const id = await userRepository.generateNextDisplayId("customer", "Zoya Akhtar");
+  it("J. REAL createCustomerProfileWithDisplayId() (client SDK + security rules) gives the next new customer MP-004", async () => {
+    const id = await userRepository.createCustomerProfileWithDisplayId({
+      uid: "brandNewCustomer",
+      profileData: {
+        fullName: "Zoya Akhtar",
+        email: "zoya@legacy.test",
+        phone: "",
+        role: "customer",
+        isActive: true,
+        emailVerified: true,
+      },
+    });
     expect(id).toBe("MP-004");
     expect(id).not.toMatch(/MP-[A-Z]\d+/);
+    expect((await adb.collection("users").doc("brandNewCustomer").get()).data()?.displayId).toBe("MP-004");
   });
 
   it("K. concurrent REAL allocations after migration never duplicate (MP-005..MP-007)", async () => {
-    const ids = await Promise.all([
-      userRepository.generateNextDisplayId("customer", "Alpha"),
-      userRepository.generateNextDisplayId("customer", "Beta"),
-      userRepository.generateNextDisplayId("customer", "Gamma"),
-    ]);
+    const concurrentUsers = [
+      { uid: "brandNewAlpha", fullName: "Alpha", email: "alpha@legacy.test" },
+      { uid: "brandNewBeta", fullName: "Beta", email: "beta@legacy.test" },
+      { uid: "brandNewGamma", fullName: "Gamma", email: "gamma@legacy.test" },
+    ];
+    const allocateWithEmulatorRetry = async (u: (typeof concurrentUsers)[number]) => {
+      const userDb = holder.env.authenticatedContext(u.uid, { role: "customer" }).firestore() as any;
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        try {
+          return await userRepository.createCustomerProfileWithDisplayId({
+            uid: u.uid,
+            profileData: {
+              fullName: u.fullName,
+              email: u.email,
+              phone: "",
+              role: "customer",
+              isActive: true,
+              emailVerified: true,
+            },
+            firestoreDb: userDb,
+          });
+        } catch (err: any) {
+          // Firestore Emulator evaluates `customer == resource.data.customer + 1`
+          // against the winner's committed counter and surfaces contention as permission-denied.
+          if (err?.code === "permission-denied" && attempt < 5) {
+            await new Promise((r) => setTimeout(r, 25 * attempt + Math.random() * 25));
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw new Error(`Failed concurrent allocation for ${u.uid}`);
+    };
+    const ids = await Promise.all(concurrentUsers.map(allocateWithEmulatorRetry));
     expect(new Set(ids).size).toBe(3);
     expect([...ids].sort()).toEqual(["MP-005", "MP-006", "MP-007"]);
     expect((await adb.collection("settings").doc("userCounters").get()).data()?.customer).toBe(7);

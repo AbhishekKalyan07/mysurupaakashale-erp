@@ -1,7 +1,8 @@
 import { test, expect } from './shared/fixtures';
 
 test.describe('PHASE E2 — Owner/Admin Pricing Configuration & Effective-Dated Pricing Flow', () => {
-  const FUTURE_EFFECTIVE_DATE = '2026-12-01';
+  const futureDate = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+  const FUTURE_EFFECTIVE_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(futureDate);
 
   test('admin views active pricing, schedules future price change, and verifies protection', async ({ adminPage }) => {
     // 1. Navigate to Admin Pricing Management

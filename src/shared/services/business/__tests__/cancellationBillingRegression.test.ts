@@ -6,6 +6,7 @@ import type { Subscription, Order, Invoice } from "@/shared/types";
 vi.mock("@/shared/lib/firebase", () => ({
   functions: {},
   db: {},
+  auth: { currentUser: null },
 }));
 
 let mockFirestoreDocs: Record<string, any> = {};
@@ -694,5 +695,50 @@ describe("Phase 6B Consumption Billing and No Wallet Credit Regression Suite", (
     // Void invoices have 0 due
     const voidInv: Invoice = { ...paidInv, status: "void" };
     expect(getInvoiceRemainingDue(voidInv)).toBe(0);
+  });
+
+  it("Test 16: adjustInvoiceForCancelledOrders skips inv_addon_* invoices", async () => {
+    const addonInvoice: Invoice = {
+      id: `inv_addon_${subscriptionId}_2026-10-30`,
+      invoiceNumber: "INV-ADDON-01",
+      customerId,
+      subscriptionId,
+      lineItems: [{ description: "Extra Gulab Jamun", quantity: 1, unitPrice: 50, amount: 50 }],
+      subtotal: 50,
+      taxRate: 0,
+      taxAmount: 0,
+      totalAmount: 50,
+      paidAmount: 0,
+      currency: "INR",
+      status: "issued",
+      billingPeriodStart: "2026-10-01",
+      billingPeriodEnd: "2026-10-30",
+      dueDate: "2026-10-30",
+      paidAt: null,
+      paymentId: null,
+      createdAt: "MOCK_TIMESTAMP" as any,
+    };
+
+    const { accountsRepository } = await import("@/shared/services/firestore/accountsRepository");
+    vi.mocked(accountsRepository.getInvoicesByCustomerId).mockResolvedValue([addonInvoice]);
+
+    const cancelledRegularOrder: Order = {
+      id: "c_regular_16",
+      subscriptionId,
+      customerId,
+      date: "2026-10-18",
+      mealType: "lunch",
+      status: "cancelled",
+      price: 100,
+    } as Order;
+
+    const result = await billingService.adjustInvoiceForCancelledOrders(
+      [cancelledRegularOrder],
+      baseSubscription,
+      "admin-uid",
+    );
+
+    expect(result.adjusted).toBe(false);
+    expect(result.deductedAmount).toBe(0);
   });
 });

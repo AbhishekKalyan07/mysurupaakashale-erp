@@ -15,7 +15,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
  * base64-encode multi-line JSON to avoid newline/quoting issues.
  * We try plain JSON first, then fall back to base64-decoded JSON.
  */
-function parseServiceAccount(raw: string): ServiceAccount {
+export function parseServiceAccount(raw: string): ServiceAccount {
   const trimmed = raw.trim();
   let sa: any;
   // Attempt 1: plain JSON
@@ -43,13 +43,10 @@ function parseServiceAccount(raw: string): ServiceAccount {
   return sa as ServiceAccount;
 }
 
-export async function authenticateForAutomation() {
+export function ensureAdminFirestoreForAutomation() {
   const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT;
   const isEmulator = process.env.VITE_USE_FIREBASE_EMULATORS === 'true';
 
-  // In local emulator mode, firebase-admin needs FIREBASE_AUTH_EMULATOR_HOST
-  // to sign custom tokens locally without Google IAM credentials, and
-  // FIRESTORE_EMULATOR_HOST to connect to the local Firestore emulator.
   if (isEmulator) {
     if (!process.env.FIREBASE_AUTH_EMULATOR_HOST) {
       process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
@@ -59,7 +56,6 @@ export async function authenticateForAutomation() {
     }
   }
 
-  // Initialize firebase-admin if not already initialized
   if (!getApps().length) {
     if (serviceAccountRaw) {
       const serviceAccount = parseServiceAccount(serviceAccountRaw);
@@ -77,7 +73,19 @@ export async function authenticateForAutomation() {
         'Automation credentials missing. Set FIREBASE_SERVICE_ACCOUNT in GitHub Actions secrets or .env.local (see .env.example).'
       );
     }
-  } else if (!serviceAccountRaw && !isEmulator) {
+  }
+
+  return getFirestore();
+}
+
+export async function authenticateForAutomation() {
+  const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT;
+  const isEmulator = process.env.VITE_USE_FIREBASE_EMULATORS === 'true';
+
+  // Ensure firebase-admin and emulator env vars are initialised before Client SDK auth
+  const adminDb = ensureAdminFirestoreForAutomation();
+
+  if (!serviceAccountRaw && !isEmulator) {
     // Admin SDK was already initialised (e.g., in tests), but credentials are absent
     // and we're not in emulator mode — proceed and let the underlying SDK call fail
     // with its own error rather than masking the real problem.
@@ -111,7 +119,6 @@ export async function authenticateForAutomation() {
   // Ensure the automation user has an admin role document in Firestore so
   // security rules (which do a live document lookup via callerDoc()) grant access.
   // We use the Admin Firestore SDK here to write the document, bypassing rules.
-  const adminDb = getFirestore();
   const userDocRef = adminDb.collection('users').doc(userCred.user.uid);
   const userDoc = await userDocRef.get();
 

@@ -133,11 +133,12 @@ describe("Client Handover Verification: Customer IDs & Operational Routing", () 
       });
     });
 
-    // NOTE: This helper copies production logic from userRepository.generateNextDisplayId('customer')
-    // and must be kept in sync with userRepository.ts. It cannot call userRepository directly because
-    // rules-unit-testing requires executing transactions against the test persona's authenticated
-    // context (testEnv.authenticatedContext(callerUid).firestore()) to verify security rule authorization.
-    const allocateCustomerId = async (callerUid: string): Promise<string> => {
+    // Allocates counter + persists customer profile + phone registry atomically inside one transaction.
+    const createCustomerWithAtomicDisplayId = async (
+      callerUid: string,
+      fullName: string,
+      phone: string,
+    ): Promise<string> => {
       const client = testEnv.authenticatedContext(callerUid, { role: "customer" });
       const db = client.firestore();
       const counterRef = doc(db, "settings", "userCounters");
@@ -157,71 +158,48 @@ describe("Client Handover Verification: Customer IDs & Operational Routing", () 
           }
         }
         const newCount = count + 1;
-        transaction.set(counterRef, { customer: newCount }, { merge: true });
         const paddedCount = newCount.toString().padStart(3, "0");
-        return `MP-${paddedCount}`;
+        const displayId = `MP-${paddedCount}`;
+        transaction.set(counterRef, { customer: newCount }, { merge: true });
+        transaction.set(doc(db, "users", callerUid), {
+          id: callerUid,
+          displayId,
+          role: "customer",
+          fullName,
+          phone,
+          isActive: true,
+        });
+        transaction.set(doc(db, "userPhones", phone), {
+          uid: callerUid,
+        });
+        return displayId;
       });
     };
 
-    // 1st customer signs up
-    const id1 = await allocateCustomerId("fake-user-1");
+    const id1 = await createCustomerWithAtomicDisplayId(
+      "fake-user-1",
+      "Client Customer One",
+      "+919880000001",
+    );
     expect(id1).toBe("MP-001");
 
-    // Persist 1st customer profile and phone registry
-    const client1 = testEnv.authenticatedContext("fake-user-1", { role: "customer" });
-    const batch1 = writeBatch(client1.firestore());
-    batch1.set(doc(client1.firestore(), "users", "fake-user-1"), {
-      id: "fake-user-1",
-      displayId: id1,
-      role: "customer",
-      fullName: "Client Customer One",
-      phone: "+919880000001",
-      isActive: true,
-    });
-    batch1.set(doc(client1.firestore(), "userPhones", "+919880000001"), {
-      uid: "fake-user-1",
-    });
-    await batch1.commit();
-
-    // 2nd customer signs up
-    const id2 = await allocateCustomerId("fake-user-2");
+    const id2 = await createCustomerWithAtomicDisplayId(
+      "fake-user-2",
+      "Client Customer Two",
+      "+919880000002",
+    );
     expect(id2).toBe("MP-002");
 
-    // Persist 2nd customer profile and phone registry
-    const client2 = testEnv.authenticatedContext("fake-user-2", { role: "customer" });
-    const batch2 = writeBatch(client2.firestore());
-    batch2.set(doc(client2.firestore(), "users", "fake-user-2"), {
-      id: "fake-user-2",
-      displayId: id2,
-      role: "customer",
-      fullName: "Client Customer Two",
-      phone: "+919880000002",
-      isActive: true,
-    });
-    batch2.set(doc(client2.firestore(), "userPhones", "+919880000002"), {
-      uid: "fake-user-2",
-    });
-    await batch2.commit();
-
-    // 3rd customer signs up
-    const id3 = await allocateCustomerId("fake-user-3");
+    const id3 = await createCustomerWithAtomicDisplayId(
+      "fake-user-3",
+      "Client Customer Three",
+      "+919880000003",
+    );
     expect(id3).toBe("MP-003");
 
-    // Persist 3rd customer profile and phone registry
+    const client1 = testEnv.authenticatedContext("fake-user-1", { role: "customer" });
+    const client2 = testEnv.authenticatedContext("fake-user-2", { role: "customer" });
     const client3 = testEnv.authenticatedContext("fake-user-3", { role: "customer" });
-    const batch3 = writeBatch(client3.firestore());
-    batch3.set(doc(client3.firestore(), "users", "fake-user-3"), {
-      id: "fake-user-3",
-      displayId: id3,
-      role: "customer",
-      fullName: "Client Customer Three",
-      phone: "+919880000003",
-      isActive: true,
-    });
-    batch3.set(doc(client3.firestore(), "userPhones", "+919880000003"), {
-      uid: "fake-user-3",
-    });
-    await batch3.commit();
 
     // Verify counter document state
     const counterSnap = await getDoc(doc(client3.firestore(), "settings", "userCounters"));
@@ -287,9 +265,16 @@ describe("Client Handover Verification: Customer IDs & Operational Routing", () 
             }
           }
           const newCount = count + 1;
-          transaction.set(counterRef, { customer: newCount }, { merge: true });
           const paddedCount = newCount.toString().padStart(3, "0");
-          return `MP-${paddedCount}`;
+          const displayId = `MP-${paddedCount}`;
+          transaction.set(counterRef, { customer: newCount }, { merge: true });
+          transaction.set(doc(db, "users", callerUid), {
+            id: callerUid,
+            displayId,
+            role: "customer",
+            isActive: true,
+          });
+          return displayId;
         });
       }, 5, 50);
     };

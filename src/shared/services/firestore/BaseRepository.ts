@@ -1,3 +1,4 @@
+import { db as liveDb } from "@/shared/lib/firebase";
 import {
   collection,
   doc,
@@ -64,22 +65,51 @@ export function createConverter<
  * and the security rules reject the attempt either way.
  */
 export class BaseRepository<T extends { id: string }> {
-  protected readonly collectionRef: CollectionReference<T, T>;
+  private readonly initialDb: Firestore;
+  private readonly collectionPath: string;
+  private readonly converter: FirestoreDataConverter<T, T>;
+  private readonly usesSharedLiveDb: boolean;
+  private cachedDb: Firestore | null = null;
+  private cachedCollectionRef: CollectionReference<T, T> | null = null;
 
   constructor(
     db: Firestore,
     collectionPath: string,
     converter: FirestoreDataConverter<T, T>,
   ) {
+    this.initialDb = db;
+    this.collectionPath = collectionPath;
+    this.converter = converter;
+    this.usesSharedLiveDb = db === liveDb;
+    // Eagerly resolve once to preserve mock-test behavior while allowing dynamic
+    // rebinding whenever the shared live `db` export is replaced.
+    void this.collectionRef;
+  }
+
+  protected getDb(): Firestore {
+    return this.usesSharedLiveDb ? (liveDb ?? this.initialDb) : this.initialDb;
+  }
+
+  protected get collectionRef(): CollectionReference<T, T> {
+    const activeDb = this.getDb();
+    if (this.cachedCollectionRef && this.cachedDb === activeDb) {
+      return this.cachedCollectionRef;
+    }
     try {
-      this.collectionRef = collection(db, collectionPath).withConverter(
-        converter,
+      const ref = collection(activeDb, this.collectionPath).withConverter(
+        this.converter,
       );
+      this.cachedDb = activeDb;
+      this.cachedCollectionRef = ref;
+      return ref;
     } catch {
       // In mock unit tests where db is {}
-      this.collectionRef = {
-        withConverter: () => this.collectionRef,
-      } as any;
+      const fallbackRef: CollectionReference<T, T> = {
+        withConverter: () => fallbackRef,
+      } as unknown as CollectionReference<T, T>;
+      this.cachedDb = activeDb;
+      this.cachedCollectionRef = fallbackRef;
+      return fallbackRef;
     }
   }
 

@@ -103,4 +103,20 @@ describe("calculatePayroll", () => {
     expect(result.overtimeRate).toBe(100);
     expect(result.leaveDeduction).toBeCloseTo(0);
   });
+
+  it("guards against standardWorkingDays <= 0 without producing Infinity or NaN", () => {
+    const profile: EmployeeSalaryProfile = {
+      id: "123",
+      basicSalary: 30000,
+      overtimeRate: 150,
+      isActive: true,
+      updatedAt: Timestamp.now(),
+    };
+    const zeroConfig: PayrollConfig = { ...config, standardWorkingDays: 0 };
+    const result = calculatePayroll(profile, [], zeroConfig);
+
+    expect(Number.isFinite(result.leaveDeduction)).toBe(true);
+    expect(result.leaveDeduction).toBe(0);
+    expect(result.netSalary).toBe(30000);
+  });
 });

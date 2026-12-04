@@ -145,7 +145,10 @@ function AdminOrderDetailDialog({
   const [isCancelling, setIsCancelling] = useState(false);
 
   const handleCancelMeal = async () => {
-    if (!order.subscriptionId) return;
+    if (!order.subscriptionId || order.date !== getTodayIST()) {
+      toast.error("Only today's orders can be cancelled with this action.");
+      return;
+    }
     if (
       !confirm(
         `Cancel ${order.mealType} meal for today? This will apply canonical cancellation credit to the customer's invoice according to business rules.`,
@@ -384,7 +387,9 @@ function AdminOrderDetailDialog({
           </div>
 
           {/* Cancellation button if eligible today order */}
-          {order.status === "scheduled" &&
+          {!order.isAddon &&
+            order.date === getTodayIST() &&
+            order.status === "scheduled" &&
             order.source === "subscription" &&
             order.subscriptionId && (
               <div className="pt-2">

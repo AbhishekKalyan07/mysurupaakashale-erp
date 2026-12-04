@@ -6,10 +6,22 @@ on:
     - cron: '35 18 * * 0'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   run-weekly:
     runs-on: ubuntu-latest
     steps:
+      - name: Verify Backup Encryption Key
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "::error::BACKUP_ENCRYPTION_KEY secret is empty or missing. Refusing to run unencrypted backup job."
+            exit 1
+          fi
+
       - name: Checkout Code
         uses: actions/checkout@v4
 
@@ -33,11 +45,24 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: npx vite-node --config vite.config.ts scripts/automation/weekly.ts
 
-      - name: Upload Backup Artifact
+      - name: Encrypt Backup Artifacts
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "::error::BACKUP_ENCRYPTION_KEY secret is empty or missing."
+            exit 1
+          fi
+          shopt -s nullglob
+          for f in backup/*.json; do
+            openssl enc -aes-256-cbc -salt -pbkdf2 -in "$f" -out "${f}.enc" -pass env:BACKUP_ENCRYPTION_KEY
+            rm -f "$f"
+          done
+
+      - name: Upload Encrypted Backup Artifact
         uses: actions/upload-artifact@v4
         with:
           name: firestore-backup-${{ github.run_id }}
-          path: backup/
-          if-no-files-found: warn
-          retention-days: 90
-
+          path: backup/*.enc
+          if-no-files-found: error
+          retention-days: 30

@@ -14,7 +14,13 @@
  * This file must NEVER be imported by browser / Vite code.
  */
 
-export function enforceEmulatorGuard(): void {
+export interface EnforceEmulatorGuardOptions {
+  requireClientEmulatorFlag?: boolean;
+}
+
+export function enforceEmulatorGuard(
+  options: EnforceEmulatorGuardOptions = {},
+): void {
   const firestoreEmu = process.env.FIRESTORE_EMULATOR_HOST;
   const authEmu = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   const projectId =
@@ -31,6 +37,15 @@ export function enforceEmulatorGuard(): void {
   if (!authEmu) {
     errors.push(
       'FIREBASE_AUTH_EMULATOR_HOST is not set (expected e.g. 127.0.0.1:9099)'
+    );
+  }
+
+  if (
+    options.requireClientEmulatorFlag &&
+    process.env.VITE_USE_FIREBASE_EMULATORS !== 'true'
+  ) {
+    errors.push(
+      'VITE_USE_FIREBASE_EMULATORS is not set to "true" — client SDK would connect to production instead of emulators'
     );
   }
 
