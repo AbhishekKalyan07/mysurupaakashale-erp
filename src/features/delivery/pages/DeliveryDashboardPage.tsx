@@ -10,8 +10,6 @@ import { DeliverySummaryCards } from "../components/DeliverySummaryCards";
 import { DeliveryFilters } from "../components/DeliveryFilters";
 import { DeliveryDispatchTable } from "../components/DeliveryDispatchTable";
 import { deliveryService } from "@/shared/services/business/deliveryService";
-import { MapPin } from "lucide-react";
-import { PremiumCard } from "@/shared/components/ui/PremiumCard";
 
 export function DeliveryDashboardPage() {
   const today = getTodayInTimezone();
@@ -200,19 +198,6 @@ export function DeliveryDashboardPage() {
         onPartnerChange={setPartnerFilter}
         partners={deliveryPartners}
       />
-
-      {/* Structural placeholder for future Maps integration */}
-      <PremiumCard className="p-4 bg-rice-50/50 border-dashed border-2 border-gold/40 hidden md:flex items-center justify-center opacity-70 cursor-not-allowed">
-        <div className="text-center">
-          <MapPin size={24} className="mx-auto text-gold mb-2" />
-          <h3 className="font-display font-semibold text-primary">
-            Live Map View
-          </h3>
-          <p className="text-sm text-text-muted max-w-sm">
-            Architecture ready for GPS tracking and Route Optimization.
-          </p>
-        </div>
-      </PremiumCard>
 
       <DeliveryDispatchTable
         groupedOrders={groupedOrders}

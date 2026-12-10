@@ -10,8 +10,67 @@ import { subscriptionRepository } from "../firestore/subscriptionRepository";
 
 import { orderRepository } from "../firestore/orderRepository";
 import { paymentRepository } from "../firestore/paymentRepository";
-import type { Subscription } from "@/shared/types";
+import {
+  getInvoiceCollectedAmount,
+  type Invoice,
+  type InvoiceLineItem,
+  type InvoiceStatus,
+  type Order,
+  type Subscription,
+} from "@/shared/types";
 import { pricingService } from "./pricingService";
+
+const toPaise = (inr: number): number => Math.round((inr || 0) * 100);
+const fromPaise = (paise: number): number => Math.round(paise) / 100;
+
+function computeNextPeriod(
+  currentEnd: string,
+  billingCycle: Subscription["billingCycle"],
+  holidayDates: Set<string> = new Set(),
+): { nextStart: string; nextEnd: string } {
+  if (billingCycle === "monthly") {
+    const [yearStr, monthStr, dayStr] = currentEnd.split("-");
+    const year = parseInt(yearStr, 10);
+    const month = parseInt(monthStr, 10);
+    const day = parseInt(dayStr, 10);
+    const nextStartDate = new Date(Date.UTC(year, month - 1, day + 1));
+    const nextStartYear = nextStartDate.getUTCFullYear();
+    const nextStartMonth = String(nextStartDate.getUTCMonth() + 1).padStart(2, "0");
+    const nextStartDay = String(nextStartDate.getUTCDate()).padStart(2, "0");
+    const nextStart = `${nextStartYear}-${nextStartMonth}-${nextStartDay}`;
+    const lastDayObj = new Date(Date.UTC(nextStartYear, nextStartDate.getUTCMonth() + 1, 0));
+    const nextEndDay = String(lastDayObj.getUTCDate()).padStart(2, "0");
+    const nextEnd = `${nextStartYear}-${nextStartMonth}-${nextEndDay}`;
+    return { nextStart, nextEnd };
+  }
+
+  // Weekly: 7 active delivery days (skipping Sundays and configured holidays)
+  const isDeliveryDay = (d: Date): boolean => {
+    if (d.getUTCDay() === 0) return false;
+    const iso = d.toISOString().split("T")[0];
+    return !holidayDates.has(iso);
+  };
+
+  const [sy, sm, sd] = currentEnd.split("-").map(Number);
+  const d = new Date(Date.UTC(sy, sm - 1, sd));
+  let foundStart = false;
+  while (!foundStart) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (isDeliveryDay(d)) foundStart = true;
+  }
+  const nextStart = d.toISOString().split("T")[0];
+
+  const durationDays = 6;
+  let daysAdded = 0;
+  const e = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  while (daysAdded < durationDays) {
+    e.setUTCDate(e.getUTCDate() + 1);
+    if (isDeliveryDay(e)) daysAdded++;
+  }
+  const nextEnd = e.toISOString().split("T")[0];
+  return { nextStart, nextEnd };
+}
+
 class BillingService {
   /**
    * Process daily billing and auto-renewals.
@@ -54,7 +113,7 @@ class BillingService {
           sub.status === "expired" &&
           sub.endDate &&
           sub.endDate >= thirtyDaysAgo &&
-          (sub as any).lastBilledDate !== sub.endDate
+          sub.lastBilledDate !== sub.endDate
         ) {
           return true;
         }
@@ -62,18 +121,38 @@ class BillingService {
         if (
           sub.status === "cancelled" &&
           sub.cancellationDate &&
-          (sub as any).lastBilledDate !== sub.cancellationDate
+          sub.lastBilledDate !== sub.cancellationDate
         ) {
           return true;
         }
         return false;
       });
 
+      const holidayDates = new Set<string>();
+      try {
+        const { holidayRepository } = await import(
+          "../firestore/holidayRepository"
+        );
+        if (typeof holidayRepository.listHolidays === "function") {
+          const holidays = await holidayRepository.listHolidays();
+          for (const h of holidays || []) {
+            if (h?.date && h.status !== "cancelled") {
+              holidayDates.add(h.date);
+            }
+          }
+        }
+      } catch (holidayErr) {
+        console.warn(
+          "[BillingService] Failed to load holidays for renewal calendar, continuing with Sunday-only skip:",
+          holidayErr,
+        );
+      }
+
       for (const sub of subscriptions) {
         try {
           const reason = sub.status === "cancelled" ? "cancelled" : "expired";
           const didProcess = await this.processWithRetry(() =>
-            this.processSubscriptionEnd(sub, today, reason),
+            this.processSubscriptionEnd(sub, today, reason, holidayDates),
           );
           if (didProcess) {
             processed++;
@@ -193,13 +272,13 @@ class BillingService {
     subscription: Subscription,
     today: string,
     reason: "expired" | "cancelled" = "expired",
+    holidayDates: Set<string> = new Set(),
   ): Promise<boolean> {
     const effectiveEndDate =
       reason === "cancelled"
         ? subscription.cancellationDate || today
         : subscription.cancellationDate || subscription.endDate || today;
-    const invoiceId = `inv_${subscription.id}_${effectiveEndDate}`;
-    const invoiceRef = doc(db, "invoices", invoiceId);
+    const baseInvoiceId = `inv_${subscription.id}_${effectiveEndDate}`;
 
     // Determine the authoritative start date for the billing cycle currently being settled.
     // If lastBilledDate is present, the current cycle begins strictly after that prior settlement boundary.
@@ -214,78 +293,61 @@ class BillingService {
       }
     }
 
-    // Helper to compute next period dates (same logic as original)
-    const computeNextPeriod = () => {
-      let nextStart: string;
-      let nextEnd: string;
-      const currentEnd = subscription.endDate || effectiveEndDate || today;
-      if (subscription.billingCycle === "monthly") {
-        const [yearStr, monthStr, dayStr] = currentEnd.split("-");
-        const year = parseInt(yearStr, 10);
-        const month = parseInt(monthStr, 10);
-        const day = parseInt(dayStr, 10);
-        const nextStartDate = new Date(Date.UTC(year, month - 1, day + 1));
-        const nextStartYear = nextStartDate.getUTCFullYear();
-        const nextStartMonth = String(nextStartDate.getUTCMonth() + 1).padStart(2, "0");
-        const nextStartDay = String(nextStartDate.getUTCDate()).padStart(2, "0");
-        nextStart = `${nextStartYear}-${nextStartMonth}-${nextStartDay}`;
-        const lastDayObj = new Date(Date.UTC(nextStartYear, nextStartDate.getUTCMonth() + 1, 0));
-        const nextEndDay = String(lastDayObj.getUTCDate()).padStart(2, "0");
-        nextEnd = `${nextStartYear}-${nextStartMonth}-${nextEndDay}`;
-      } else {
-        // Weekly: 7 active delivery days (skip Sundays)
-        const [sy, sm, sd] = currentEnd.split("-").map(Number);
-        const d = new Date(Date.UTC(sy, sm - 1, sd));
-        let foundStart = false;
-        while (!foundStart) {
-          d.setUTCDate(d.getUTCDate() + 1);
-          if (d.getUTCDay() !== 0) foundStart = true;
-        }
-        nextStart = d.toISOString().split("T")[0];
-        let durationDays = 6;
-        let daysAdded = 0;
-        const e = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-        while (daysAdded < durationDays) {
-          e.setUTCDate(e.getUTCDate() + 1);
-          if (e.getUTCDay() !== 0) daysAdded++;
-        }
-        nextEnd = e.toISOString().split("T")[0];
-      }
-      return { nextStart, nextEnd };
-    };
-
-
-    // Check if an invoice already exists for this cycle
-    const existingInvSnap = await getDoc(invoiceRef);
-    if (existingInvSnap.exists()) {
-      const invData = existingInvSnap.data() as any;
+    // Check if a non-void invoice already exists for this cycle; if voided, advance to a versioned ID
+    let invoiceId = baseInvoiceId;
+    let invoiceRef = doc(db, "invoices", invoiceId);
+    let existingInvSnap = await getDoc(invoiceRef);
+    let version = 1;
+    while (existingInvSnap.exists()) {
+      const invData = existingInvSnap.data() as Partial<Invoice>;
       const invStatus = invData.status as string;
+      if (invStatus === "void") {
+        version += 1;
+        if (version > 20) {
+          throw new Error(
+            `[BillingService] Exceeded max voided invoice replacement attempts for ${baseInvoiceId}`,
+          );
+        }
+        invoiceId = `${baseInvoiceId}_v${version}`;
+        invoiceRef = doc(db, "invoices", invoiceId);
+        existingInvSnap = await getDoc(invoiceRef);
+        continue;
+      }
+
       // If renewal already processed for this invoice, skip further work
-      if ((subscription as any).lastInvoiceId === invoiceId) {
+      if (subscription.lastInvoiceId === invoiceId) {
         console.log(`[BillingService] Renewal already processed for subscription ${subscription.id} with invoice ${invoiceId}`);
         return true;
       }
 
-      // If subscription was cancelled, record billing settlement metadata and do not renew
-      if (reason === "cancelled") {
-        await runTransaction(db, async (txn) => {
-          const subRef = doc(db, "subscriptions", subscription.id);
-          await txn.get(subRef);
+      // Perform settlement/renewal using live subscription state inside the transaction
+      await runTransaction(db, async (txn) => {
+        const subRef = doc(db, "subscriptions", subscription.id);
+        const subSnap = await txn.get(subRef);
+        const liveSub = subSnap.exists()
+          ? ({ ...subscription, ...subSnap.data(), id: subSnap.id } as Subscription)
+          : subscription;
+
+        if (liveSub.lastInvoiceId === invoiceId) {
+          return;
+        }
+
+        if (reason === "cancelled" || liveSub.status === "cancelled") {
           txn.update(subRef, {
             lastBilledDate: effectiveEndDate,
             lastInvoiceId: invoiceId,
             updatedAt: serverTimestamp() as unknown as Timestamp,
           });
-        });
-        return true;
-      }
+          return;
+        }
 
-      // Perform renewal (or expiry) irrespective of invoice payment status
-      await runTransaction(db, async (txn) => {
-        const subRef = doc(db, "subscriptions", subscription.id);
-        await txn.get(subRef);
-        if (subscription.autoRenew !== false) {
-          const { nextStart, nextEnd } = computeNextPeriod();
+        if (liveSub.autoRenew !== false) {
+          const currentEnd = liveSub.endDate || effectiveEndDate || today;
+          const { nextStart, nextEnd } = computeNextPeriod(
+            currentEnd,
+            liveSub.billingCycle,
+            holidayDates,
+          );
           txn.update(subRef, {
             startDate: nextStart,
             endDate: nextEnd,
@@ -446,13 +508,11 @@ class BillingService {
       }
       return false;
     });
-    const paymentsTotal = verifiedUsagePayments.reduce(
-      (sum, p) => sum + p.amount,
-      0,
+    const paymentsTotal = fromPaise(
+      verifiedUsagePayments.reduce((sum, p) => sum + toPaise(p.amount), 0),
     );
-    const depositHeld = verifiedSecurityDeposits.reduce(
-      (sum, p) => sum + p.amount,
-      0,
+    const depositHeld = fromPaise(
+      verifiedSecurityDeposits.reduce((sum, p) => sum + toPaise(p.amount), 0),
     );
 
     let prefix = "INV";
@@ -464,11 +524,14 @@ class BillingService {
       if (settings?.financials?.invoicePrefix) {
         prefix = settings.financials.invoicePrefix.replace(/[-_]$/, "");
       }
-    } catch {}
+    } catch (settingsErr) {
+      console.warn(
+        "[BillingService] Failed to load business settings for invoice prefix, using default INV:",
+        settingsErr,
+      );
+    }
 
-    const invoiceNumber = `${prefix}-${subscription.customerId.substring(0, 4).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
-
-    // Start Transaction for Idempotency
+    // Start Transaction for Idempotency (allocating sequential invoiceNumber atomically)
     await runTransaction(db, async (txn) => {
       const existingInv = await txn.get(invoiceRef);
       if (existingInv.exists()) {
@@ -478,7 +541,33 @@ class BillingService {
         return; // Idempotent block
       }
       const subRef = doc(db, "subscriptions", subscription.id);
-      await txn.get(subRef);
+      const subSnap = await txn.get(subRef);
+      const liveSub = subSnap.exists()
+        ? ({ ...subscription, ...subSnap.data(), id: subSnap.id } as Subscription)
+        : subscription;
+
+      const year = String(new Date().getFullYear());
+      const counterRef = doc(db, "settings", "invoiceCounters");
+      let hasCounterDoc = false;
+      let nextCounterVal = 1;
+      try {
+        const counterSnap = await txn.get(counterRef);
+        if (counterSnap?.exists?.()) {
+          hasCounterDoc = true;
+          const rawVal = counterSnap.data()?.[year];
+          if (typeof rawVal === "number" && Number.isInteger(rawVal) && rawVal >= 0) {
+            nextCounterVal = rawVal + 1;
+          }
+        }
+      } catch (counterErr) {
+        console.warn(
+          "[BillingService] Failed to read invoiceCounters inside transaction, using fallback invoice number:",
+          counterErr,
+        );
+      }
+      const invoiceNumber = hasCounterDoc
+        ? `${prefix}-${year}-${String(nextCounterVal).padStart(5, "0")}`
+        : `${prefix}-${subscription.customerId.substring(0, 4).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
 
       // Verify unlinked payments transactionally so concurrent settlement stamps/excludes them atomically
       const unlinkedPayments = verifiedUsagePayments.filter(
@@ -516,7 +605,9 @@ class BillingService {
       const txnPaymentsTotal =
         attributedPayments.length === verifiedUsagePayments.length
           ? paymentsTotal
-          : attributedPayments.reduce((sum, p) => sum + p.amount, 0);
+          : fromPaise(
+              attributedPayments.reduce((sum, p) => sum + toPaise(p.amount), 0),
+            );
 
       // Read separate add-on invoices inside the transaction so concurrent status changes trigger retries
       const separateInvoiceValidMap = new Map<string, boolean>();
@@ -529,9 +620,10 @@ class BillingService {
         separateAddonInvoiceIds.forEach((sepInvId, idx) => {
           const sepSnap = sepSnaps[idx];
           if (sepSnap?.exists?.()) {
-            const sepData = sepSnap.data() as any;
+            const sepData = sepSnap.data() as Partial<Invoice>;
+            const sepStatus = sepData?.status as string | undefined;
             const isValid =
-              sepData?.status !== "void" && sepData?.status !== "cancelled";
+              sepStatus !== "void" && sepStatus !== "cancelled";
             separateInvoiceValidMap.set(sepInvId, isValid);
           } else {
             separateInvoiceValidMap.set(sepInvId, false);
@@ -539,8 +631,8 @@ class BillingService {
         });
       }
 
-      let standardTotal = 0;
-      let addonTotal = 0;
+      let standardTotalPaise = 0;
+      let addonTotalPaise = 0;
       const allAddonOrders: typeof billableOrders = [];
 
       for (const [date, dailyOrders] of Array.from(ordersByDate.entries())) {
@@ -559,7 +651,7 @@ class BillingService {
           ) {
             return;
           }
-          addonTotal += ao.price || 0;
+          addonTotalPaise += toPaise(ao.price || 0);
           allAddonOrders.push(ao);
         });
 
@@ -625,11 +717,13 @@ class BillingService {
               ...activeMeals.map((m) => remainingQtyByMeal[m]),
             );
             const layerKey = activeMeals.join("_");
-            standardTotal += pricingService.calculateAggregatedAmount(
-              subscription,
-              layerKey,
-              layerQty,
-              date,
+            standardTotalPaise += toPaise(
+              pricingService.calculateAggregatedAmount(
+                liveSub,
+                layerKey,
+                layerQty,
+                date,
+              ),
             );
             for (const m of activeMeals) {
               remainingQtyByMeal[m] -= layerQty;
@@ -638,22 +732,26 @@ class BillingService {
         }
       }
 
-      const totalAmount = standardTotal + addonTotal;
-
-      // Consumption-Based Billing (Phase 6B & 6E - Option A):
-      // Meal charges are billed strictly after delivery. Wallet credit is eliminated for meal billing.
-      // Do not apply legacy wallet balances automatically, and do not generate cycle_credit or wallet credit.
-      const grossCycleCharge = totalAmount;
-      const invoiceTotalAmount = grossCycleCharge;
+      const standardTotal = fromPaise(standardTotalPaise);
+      const grossCycleChargePaise = standardTotalPaise + addonTotalPaise;
+      const invoiceTotalAmount = fromPaise(grossCycleChargePaise);
       const invoiceCollectedAmount = txnPaymentsTotal; // verified payments for this cycle
-      const invoicePaidAmount = Math.min(invoiceTotalAmount, invoiceCollectedAmount);
-      const remainingDue = Math.max(0, invoiceTotalAmount - invoicePaidAmount);
-      const remainingToRefund = Math.max(0, invoiceCollectedAmount - invoiceTotalAmount);
-      const isSettled = remainingDue <= 0;
+      const invoiceCollectedPaise = toPaise(invoiceCollectedAmount);
+      const invoicePaidAmount = fromPaise(
+        Math.min(grossCycleChargePaise, invoiceCollectedPaise),
+      );
+      const remainingDuePaise = Math.max(
+        0,
+        grossCycleChargePaise - toPaise(invoicePaidAmount),
+      );
+      const remainingToRefund = fromPaise(
+        Math.max(0, invoiceCollectedPaise - grossCycleChargePaise),
+      );
+      const isSettled = remainingDuePaise <= 0;
 
-      const invoiceLineItems: any[] = [
+      const invoiceLineItems: InvoiceLineItem[] = [
         {
-          description: `${(subscription.planTier || "regular").toUpperCase()} Plan (${subscription.billingCycle})`,
+          description: `${(liveSub.planTier || "regular").toUpperCase()} Plan (${liveSub.billingCycle})`,
           quantity: 1,
           unitPrice: standardTotal,
           amount: standardTotal,
@@ -675,7 +773,7 @@ class BillingService {
         customerId: subscription.customerId,
         subscriptionId: subscription.id,
         lineItems: invoiceLineItems,
-        subtotal: grossCycleCharge,
+        subtotal: invoiceTotalAmount,
         taxRate: 0,
         taxAmount: 0,
         totalAmount: invoiceTotalAmount,
@@ -698,6 +796,10 @@ class BillingService {
         updatedAt: serverTimestamp() as unknown as Timestamp,
       });
 
+      if (hasCounterDoc) {
+        txn.update(counterRef, { [year]: nextCounterVal });
+      }
+
       for (const pRef of paymentRefsToStamp) {
         txn.update(pRef, {
           invoiceId,
@@ -709,7 +811,7 @@ class BillingService {
       // No creditApplied or cycle_credit ledger entries are generated, and user creditBalance is untouched.
 
       // 2. Auto-renew or Expire (record billing metadata if cancelled)
-      if (reason === "cancelled") {
+      if (reason === "cancelled" || liveSub.status === "cancelled") {
         txn.update(subRef, {
           lastBilledDate: effectiveEndDate,
           lastInvoiceId: invoiceId,
@@ -718,64 +820,27 @@ class BillingService {
         console.log(
           `[BillingService] Settled cancelled subscription ${subscription.id} with invoice ${invoiceId}`,
         );
-      } else if (subscription.autoRenew !== false) {
-          let nextStart: string;
-          let nextEnd: string;
+      } else if (liveSub.autoRenew !== false) {
+        const currentEnd = liveSub.endDate || effectiveEndDate || today;
+        const { nextStart, nextEnd } = computeNextPeriod(
+          currentEnd,
+          liveSub.billingCycle,
+          holidayDates,
+        );
 
-          const currentEnd = subscription.endDate || effectiveEndDate || today;
+        txn.update(subRef, {
+          startDate: nextStart,
+          endDate: nextEnd,
+          status: "active",
+          lastBilledDate: effectiveEndDate,
+          lastInvoiceId: invoiceId,
+          updatedAt: serverTimestamp() as unknown as Timestamp,
+        });
 
-          if (subscription.billingCycle === "monthly") {
-            // Continuous delivery: nextStart is the day immediately following currentEnd
-            const [yearStr, monthStr, dayStr] = currentEnd.split("-");
-            const year = parseInt(yearStr, 10);
-            const month = parseInt(monthStr, 10); // 1-12
-            const day = parseInt(dayStr, 10);
-
-            // UTC-safe date addition: start the very next day with no gap
-            const nextStartDate = new Date(Date.UTC(year, month - 1, day + 1));
-            const nextStartYear = nextStartDate.getUTCFullYear();
-            const nextStartMonth = String(nextStartDate.getUTCMonth() + 1).padStart(2, "0");
-            const nextStartDay = String(nextStartDate.getUTCDate()).padStart(2, "0");
-            nextStart = `${nextStartYear}-${nextStartMonth}-${nextStartDay}`;
-
-            // nextEnd: last calendar day of nextStart's month (day 0 of following month)
-            const lastDayObj = new Date(Date.UTC(nextStartYear, nextStartDate.getUTCMonth() + 1, 0));
-            const nextEndDay = String(lastDayObj.getUTCDate()).padStart(2, "0");
-            nextEnd = `${nextStartYear}-${nextStartMonth}-${nextEndDay}`;
-          } else {
-            // Weekly: 7 active delivery days (skipping Sundays)
-            const [sy, sm, sd] = currentEnd.split("-").map(Number);
-            const d = new Date(Date.UTC(sy, sm - 1, sd));
-            let foundStart = false;
-            while (!foundStart) {
-              d.setUTCDate(d.getUTCDate() + 1);
-              if (d.getUTCDay() !== 0) foundStart = true;
-            }
-            nextStart = d.toISOString().split("T")[0];
-
-            let durationDays = 6;
-            let daysAdded = 0;
-            const e = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-            while (daysAdded < durationDays) {
-              e.setUTCDate(e.getUTCDate() + 1);
-              if (e.getUTCDay() !== 0) daysAdded++;
-            }
-            nextEnd = e.toISOString().split("T")[0];
-          }
-
-          txn.update(subRef, {
-            startDate: nextStart,
-            endDate: nextEnd,
-            status: "active",
-            lastBilledDate: effectiveEndDate,
-            lastInvoiceId: invoiceId,
-            updatedAt: serverTimestamp() as unknown as Timestamp,
-          });
-
-          console.log(
-            `[BillingService] Auto-renewed subscription ${subscription.id}: ${nextStart} to ${nextEnd}`,
-          );
-        } else {
+        console.log(
+          `[BillingService] Auto-renewed subscription ${subscription.id}: ${nextStart} to ${nextEnd}`,
+        );
+      } else {
           txn.update(subRef, {
             status: "expired",
             lastBilledDate: effectiveEndDate,
@@ -816,7 +881,7 @@ class BillingService {
     const actorUid = options?.actorUid || "system";
     const { accountsRepository } = await import("../firestore/accountsRepository");
 
-    let candidateInvoices: import("@/shared/types").Invoice[] = [];
+    let candidateInvoices: Invoice[] = [];
     if (
       options?.invoiceId &&
       typeof accountsRepository.getInvoiceById === "function"
@@ -865,10 +930,7 @@ class BillingService {
     let totalDeducted = 0;
 
     const subCache = new Map<string, Subscription | null>();
-    const subOrdersCache = new Map<
-      string,
-      import("@/shared/types").Order[]
-    >();
+    const subOrdersCache = new Map<string, Order[]>();
 
     for (const inv of eligibleInvoices) {
       invoicesChecked++;
@@ -883,23 +945,34 @@ class BillingService {
               typeof subscriptionRepository.getById === "function"
                 ? await subscriptionRepository.getById(inv.subscriptionId)
                 : null;
-          } catch {
+          } catch (subErr) {
+            console.warn(
+              `[BillingService] Failed to load subscription ${inv.subscriptionId} for invoice ${inv.id}:`,
+              subErr,
+            );
             sub = null;
           }
           subCache.set(inv.subscriptionId, sub);
         }
       }
 
+      if (inv.subscriptionId && !sub) {
+        console.warn(
+          `[BillingService] Skipping reconciliation for invoice ${inv.id}: subscription ${inv.subscriptionId} could not be resolved.`,
+        );
+        continue;
+      }
+
       const effectiveSub: Subscription =
         sub ||
         ({
-          id: inv.subscriptionId || "",
+          id: "",
           customerId: inv.customerId,
           planTier: "regular",
           quantity: 1,
         } as Subscription);
 
-      let orders: import("@/shared/types").Order[] = [];
+      let orders: Order[] = [];
       if (inv.subscriptionId) {
         if (subOrdersCache.has(inv.subscriptionId)) {
           orders = subOrdersCache.get(inv.subscriptionId)!;
@@ -937,9 +1010,7 @@ class BillingService {
         }
       }
 
-      const deductedSet = new Set<string>(
-        (inv as any).deductedOrderIds || [],
-      );
+      const deductedSet = new Set<string>(inv.deductedOrderIds || []);
       const alreadyNegatedIds = new Set<string>(
         (inv.lineItems || [])
           .filter((li) => li.orderId && li.amount < 0)
@@ -993,7 +1064,7 @@ class BillingService {
   }
 
   async adjustInvoiceForCancelledOrders(
-    orders: import("@/shared/types").Order[],
+    orders: Order[],
     subscription: Subscription,
     actorUid: string = "system",
     targetInvoiceIdOverride?: string,
@@ -1005,12 +1076,12 @@ class BillingService {
     // 1. Locate relevant invoice: check explicit override, order.invoiceId, or open invoice for subscription
     const invoiceIdFromOrders =
       targetInvoiceIdOverride || orders.find((o) => o.invoiceId)?.invoiceId;
-    let targetInvoice: import("@/shared/types").Invoice | null = null;
+    let targetInvoice: Invoice | null = null;
 
     if (invoiceIdFromOrders) {
       const invSnap = await getDoc(doc(db, "invoices", invoiceIdFromOrders));
       if (invSnap.exists()) {
-        targetInvoice = invSnap.data() as import("@/shared/types").Invoice;
+        targetInvoice = invSnap.data() as Invoice;
       }
     }
 
@@ -1028,8 +1099,11 @@ class BillingService {
         if (openInv) {
           targetInvoice = openInv;
         }
-      } catch {
-        // In mock unit test environments or if repository query fails, continue without open invoice
+      } catch (lookupErr) {
+        console.warn(
+          `[BillingService] Failed to query open invoices for customer ${subscription.customerId}:`,
+          lookupErr,
+        );
       }
     }
 
@@ -1055,14 +1129,14 @@ class BillingService {
     await runTransaction(db, async (txn) => {
       const invSnap = await txn.get(invoiceRef);
       if (!invSnap.exists()) return;
-      const currentInv = invSnap.data() as import("@/shared/types").Invoice;
+      const currentInv = invSnap.data() as Invoice;
 
       if (currentInv.status === "void") return;
 
       const existingLineItems = [...(currentInv.lineItems || [])];
-      const deductedOrderIds = new Set<string>((currentInv as any).deductedOrderIds || []);
+      const deductedOrderIds = new Set<string>(currentInv.deductedOrderIds || []);
 
-      let totalDeduction = 0;
+      let totalDeductionPaise = 0;
       const newLineItems = [...existingLineItems];
 
       for (const order of orders) {
@@ -1093,41 +1167,47 @@ class BillingService {
           }
         }
 
-        if (mealPrice > 0) {
-          totalDeduction += mealPrice;
+        const mealPricePaise = toPaise(mealPrice);
+        if (mealPricePaise > 0) {
+          totalDeductionPaise += mealPricePaise;
           deductedOrderIds.add(order.id!);
+          const normalizedPrice = fromPaise(mealPricePaise);
           newLineItems.push({
             description: `Cancelled meal: ${(order.mealType || "meal").toUpperCase()} (${order.date})`,
             quantity: 1,
-            unitPrice: -mealPrice,
-            amount: -mealPrice,
+            unitPrice: -normalizedPrice,
+            amount: -normalizedPrice,
             mealType: order.mealType,
             orderId: order.id,
           });
         }
       }
 
-      if (totalDeduction <= 0) {
+      if (totalDeductionPaise <= 0) {
         return; // Nothing new to deduct
       }
 
-      finalDeducted = totalDeduction;
-      const newSubtotal = Math.max(0, (currentInv.subtotal || 0) - totalDeduction);
-      const newTotalAmount = Math.max(0, (currentInv.totalAmount || 0) - totalDeduction);
+      finalDeducted = fromPaise(totalDeductionPaise);
+      const newSubtotalPaise = Math.max(0, toPaise(currentInv.subtotal || 0) - totalDeductionPaise);
+      const newTotalAmountPaise = Math.max(0, toPaise(currentInv.totalAmount || 0) - totalDeductionPaise);
+      const newSubtotal = fromPaise(newSubtotalPaise);
+      const newTotalAmount = fromPaise(newTotalAmountPaise);
 
       // Reconcile paidAmount and remainingDue while strictly preserving payment history (Phase 6E Option A)
-      const { getInvoiceCollectedAmount } = await import("@/shared/types");
       const collected = getInvoiceCollectedAmount(currentInv);
-      const newPaidAmount = Math.min(newTotalAmount, collected);
-      const confirmedRefunds = Math.max(0, (currentInv as any).confirmedRefunds || 0);
+      const collectedPaise = toPaise(collected);
+      const newPaidAmount = fromPaise(Math.min(newTotalAmountPaise, collectedPaise));
+      const confirmedRefundsPaise = Math.max(0, toPaise(currentInv.confirmedRefunds || 0));
 
-      let newStatus: import("@/shared/types").InvoiceStatus = currentInv.status;
+      let newStatus: InvoiceStatus = currentInv.status;
       let remainingToRefund = 0;
 
-      if (collected >= newTotalAmount) {
+      if (collectedPaise >= newTotalAmountPaise) {
         newStatus = "paid";
         // Excess paid amount calculated as max(0, collectedAmount - revisedTotalAmount - confirmedRefunds)
-        remainingToRefund = Math.max(0, collected - newTotalAmount - confirmedRefunds);
+        remainingToRefund = fromPaise(
+          Math.max(0, collectedPaise - newTotalAmountPaise - confirmedRefundsPaise),
+        );
         finalRemainingToRefund = remainingToRefund;
       } else {
         newStatus = currentInv.status === "paid" ? "issued" : currentInv.status;
@@ -1179,7 +1259,12 @@ class BillingService {
             subscriptionId: subscription.id,
           },
         );
-      } catch {}
+      } catch (auditErr) {
+        console.warn(
+          `[BillingService] Failed to write audit log for invoice ${targetInvoice.id} cancellation adjustment:`,
+          auditErr,
+        );
+      }
     }
 
     return {
