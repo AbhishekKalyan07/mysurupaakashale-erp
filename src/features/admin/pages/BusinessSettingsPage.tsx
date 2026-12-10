@@ -46,6 +46,10 @@ const settingsSchema = z.object({
     supportPhone: z.string().min(10),
     address: z.string(),
     upiId: z.string().optional(),
+    bankName: z.string().optional(),
+    bankAccountNumber: z.string().optional(),
+    bankIfsc: z.string().optional(),
+    bankAccountHolder: z.string().optional(),
   }),
   financials: z.object({
     gstPercentage: z.coerce.number().min(0).max(100),
@@ -111,6 +115,10 @@ export function BusinessSettingsPage() {
             settings.companyProfile?.supportPhone || DEFAULT_COMPANY_PROFILE.supportPhone,
           address: settings.companyProfile?.address || DEFAULT_COMPANY_PROFILE.address,
           upiId: settings.companyProfile?.upiId || DEFAULT_COMPANY_PROFILE.upiId,
+          bankName: settings.companyProfile?.bankName || "",
+          bankAccountNumber: settings.companyProfile?.bankAccountNumber || "",
+          bankIfsc: settings.companyProfile?.bankIfsc || "",
+          bankAccountHolder: settings.companyProfile?.bankAccountHolder || "",
         },
         financials: {
           gstPercentage: settings.financials?.gstPercentage ?? 0,
@@ -230,6 +238,28 @@ export function BusinessSettingsPage() {
               autoCorrect="off"
               className="lowercase font-mono"
               {...register("companyProfile.upiId")}
+            />
+            <Input
+              label="Bank Name (Optional)"
+              placeholder="e.g. State Bank of India"
+              {...register("companyProfile.bankName")}
+            />
+            <Input
+              label="Account Holder Name (Optional)"
+              placeholder="e.g. Mysuru Paakashale"
+              {...register("companyProfile.bankAccountHolder")}
+            />
+            <Input
+              label="Bank Account Number (Optional)"
+              placeholder="Enter account number to show bank transfer details"
+              className="font-mono"
+              {...register("companyProfile.bankAccountNumber")}
+            />
+            <Input
+              label="IFSC Code (Optional)"
+              placeholder="e.g. SBIN0001234"
+              className="uppercase font-mono"
+              {...register("companyProfile.bankIfsc")}
             />
             <div className="md:col-span-2">
               <Input label="Tagline" {...register("companyProfile.tagline")} />

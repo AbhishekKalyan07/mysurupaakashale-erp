@@ -19,6 +19,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/shared/lib/queryKeys";
 import { useBusinessSettings } from "@/features/admin/hooks/useSettings";
@@ -47,7 +48,7 @@ import { calculateDailyPrice } from "@/shared/utils/pricing";
 import { Edit2, PlusCircle } from "lucide-react";
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
-import { getModifiableMeals } from "@/shared/utils/dateUtils";
+import { getModifiableMeals, getTodayIST } from "@/shared/utils/dateUtils";
 
 export function SubscriptionDetailsPage() {
   const {
@@ -162,7 +163,90 @@ export function SubscriptionDetailsPage() {
         const { subscriptionService } = await import(
           "@/shared/services/business/subscriptionService"
         );
+        const today = getTodayIST();
+        const isStarted =
+          !subscription.startDate || subscription.startDate <= today;
+        const isNotEnded =
+          !subscription.endDate || subscription.endDate >= today;
+
+        if (isStarted && isNotEnded) {
+          const preferredMeals = (subscription.mealPreferences || []).map(
+            (p) => p.mealType,
+          );
+          let eligibleMeals = getModifiableMeals(
+            today,
+            preferredMeals,
+          ) as import("@/shared/types").MealType[];
+
+          if (eligibleMeals.length > 0) {
+            const { doc, getDoc, setDoc, serverTimestamp } = await import(
+              "firebase/firestore"
+            );
+            const { db } = await import("@/shared/lib/firebase");
+
+            try {
+              const skipSnap = await getDoc(
+                doc(db, "subscriptions", subscription.id, "skips", today),
+              );
+              if (
+                skipSnap &&
+                typeof skipSnap.exists === "function" &&
+                skipSnap.exists()
+              ) {
+                const skipData =
+                  typeof skipSnap.data === "function"
+                    ? skipSnap.data()
+                    : undefined;
+                const skippedMeals = (skipData?.mealTypes || []) as string[];
+                eligibleMeals = eligibleMeals.filter(
+                  (m) => !skippedMeals.includes(m),
+                );
+              }
+            } catch (skipErr) {
+              console.warn(
+                "[SubscriptionDetailsPage] Could not check skips on resume:",
+                skipErr,
+              );
+            }
+
+            if (eligibleMeals.length > 0) {
+              const requestId = `${subscription.id}_${today}_${[...eligibleMeals].sort().join("_")}_${Date.now()}`;
+              await setDoc(doc(db, "unskipRequests", requestId), {
+                customerId: subscription.customerId,
+                subscriptionId: subscription.id,
+                date: today,
+                mealTypes: eligibleMeals,
+                status: "pending",
+                createdAt: serverTimestamp(),
+              });
+
+              try {
+                const { orderService } = await import(
+                  "@/shared/services/business/orderService"
+                );
+                await orderService.restoreOrdersForUnskipDay(
+                  subscription.customerId,
+                  subscription.id,
+                  today,
+                  eligibleMeals,
+                  false,
+                );
+              } catch (restoreErr) {
+                console.warn(
+                  "[SubscriptionDetailsPage] restore existing orders warning:",
+                  restoreErr,
+                );
+              }
+            }
+          }
+        }
+
         await subscriptionService.resumeSubscription(subscription);
+        queryClient.invalidateQueries({
+          queryKey: ["orderHistory", subscription.customerId],
+        });
+        queryClient.invalidateQueries({ queryKey: ["todaysOrders"] });
+        queryClient.invalidateQueries({ queryKey: ["orders"] });
         toast.success("Subscription resumed successfully.");
       } else {
         await subscriptionRepository.update(subscription.id, {
@@ -178,7 +262,7 @@ export function SubscriptionDetailsPage() {
       });
     } catch (err: unknown) {
       console.error("Failed to update subscription status:", err);
-      toast.error((err as Error).message || "Failed to update subscription.");
+      toast.error(extractErrorMessage(err, "Failed to update subscription."));
     } finally {
       setUpdating(false);
     }
@@ -504,9 +588,9 @@ export function SubscriptionDetailsPage() {
                                       `Successfully unskipped ${skip.date}`,
                                     );
                                   },
-                                  onError: (error: any) => {
+                                  onError: (error: unknown) => {
                                     toast.error(
-                                      `Failed to unskip: ${error.message || "Unknown error"}`,
+                                      `Failed to unskip: ${extractErrorMessage(error, "Unknown error")}`,
                                     );
                                   },
                                 },
@@ -589,9 +673,9 @@ export function SubscriptionDetailsPage() {
                         toast.success(
                           `Auto-renew ${subscription.autoRenew !== false ? "disabled" : "enabled"}`,
                         );
-                      } catch (err: any) {
+                      } catch (err: unknown) {
                         toast.error(
-                          err.message || "Failed to update auto-renew status",
+                          extractErrorMessage(err, "Failed to update auto-renew status"),
                         );
                       }
                     }}

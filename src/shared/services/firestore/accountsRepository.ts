@@ -1,4 +1,5 @@
 import { db } from "@/shared/lib/firebase";
+import { sanitizeSpreadsheetValue } from "@/shared/utils/spreadsheet";
 import type { Invoice, ManualPayment, Order } from "@/shared/types";
 import {
   getInvoicePaidAmount,
@@ -77,11 +78,18 @@ export class AccountsRepository {
     const orders = await this.getOrdersInDateRange(date, date);
     let csvContent = "ID,Customer ID,Date,Tier,Meal Type,Status\n";
     orders.forEach((order) => {
-      // Escape values properly for CSV
+      // Sanitize formula prefixes and escape values properly for CSV
       const escapeCsv = (val: any) => {
         if (val == null) return "";
-        const str = String(val);
-        if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+        const sanitized =
+          typeof val === "string" ? sanitizeSpreadsheetValue(val) : val;
+        const str = String(sanitized);
+        if (
+          str.includes(",") ||
+          str.includes('"') ||
+          str.includes("\n") ||
+          str.includes("\r")
+        ) {
           return `"${str.replace(/"/g, '""')}"`;
         }
         return str;
@@ -205,8 +213,15 @@ export class AccountsRepository {
 
       const escapeCsv = (val: any) => {
         if (val == null) return "";
-        const str = String(val);
-        if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+        const sanitized =
+          typeof val === "string" ? sanitizeSpreadsheetValue(val) : val;
+        const str = String(sanitized);
+        if (
+          str.includes(",") ||
+          str.includes('"') ||
+          str.includes("\n") ||
+          str.includes("\r")
+        ) {
           return `"${str.replace(/"/g, '""')}"`;
         }
         return str;
@@ -279,6 +294,7 @@ export class AccountsRepository {
     reason: string,
     adminUid: string,
     adminName = "Admin",
+    actorRole: string = "admin",
   ): Promise<void> {
     if (!invoiceId) throw new Error("Invoice ID is required");
     if (!reason || !reason.trim()) throw new Error("Void reason is mandatory");
@@ -311,7 +327,7 @@ export class AccountsRepository {
       await auditRepository.logAction(
         "invoice_voided",
         adminUid,
-        "admin",
+        actorRole,
         adminName,
         invoiceId,
         "invoice",
@@ -334,6 +350,7 @@ export class AccountsRepository {
     notes?: string;
     adminUid: string;
     adminName?: string;
+    actorRole?: string;
   }): Promise<string> {
     const {
       invoiceId,
@@ -344,6 +361,7 @@ export class AccountsRepository {
       notes = null,
       adminUid,
       adminName = "Admin",
+      actorRole = "admin",
     } = params;
 
     if (!invoiceId) throw new Error("Invoice ID is required");
@@ -437,7 +455,7 @@ export class AccountsRepository {
       await auditRepository.logAction(
         "offline_payment_recorded",
         adminUid,
-        "admin",
+        actorRole,
         adminName,
         paymentId,
         "payment",
@@ -475,12 +493,18 @@ export class AccountsRepository {
           let count = 0;
           if (counterDoc.exists()) {
             const data = counterDoc.data();
-            if (
-              typeof data[year] === "number" &&
-              Number.isInteger(data[year]) &&
-              data[year] >= 0
-            ) {
-              count = data[year];
+            if (year in data && data[year] !== undefined) {
+              if (
+                typeof data[year] === "number" &&
+                Number.isInteger(data[year]) &&
+                data[year] >= 0
+              ) {
+                count = data[year];
+              } else {
+                throw new Error(
+                  `[AccountsRepository] Invalid invoice counter value for year ${year}: ${String(data[year])}`,
+                );
+              }
             }
           }
           const newCount = count + 1;
@@ -489,6 +513,12 @@ export class AccountsRepository {
           return `${customPrefix}-${year}-${padded}`;
         });
       } catch (err) {
+        if (
+          err instanceof Error &&
+          err.message.includes("Invalid invoice counter value")
+        ) {
+          throw err;
+        }
         if (attempt < maxRetries) {
           await new Promise((resolve) =>
             setTimeout(resolve, attempt * 60 + Math.random() * 40),

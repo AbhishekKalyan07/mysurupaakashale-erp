@@ -5,7 +5,14 @@ import type {
   EmployeeSalaryProfile,
   SalaryAdvance,
 } from "@/shared/types";
-import { query, where, getDocs, orderBy } from "firebase/firestore";
+import {
+  doc,
+  query,
+  where,
+  getDocs,
+  orderBy,
+  runTransaction,
+} from "firebase/firestore";
 
 class PayrollRepository extends BaseRepository<PayrollRecord> {
   constructor() {
@@ -26,6 +33,24 @@ class PayrollRepository extends BaseRepository<PayrollRecord> {
     );
     const snapshot = await getDocs(q);
     return snapshot.docs.map((doc) => doc.data());
+  }
+
+  async createIfAbsent(data: Omit<PayrollRecord, "id">): Promise<string> {
+    const id = `${data.month}_${data.staffId}`;
+    const payrollRef = doc(this.collectionRef, id);
+    await runTransaction(db, async (txn) => {
+      const existingSnap = await txn.get(payrollRef);
+      if (existingSnap.exists()) {
+        throw new Error(
+          `Payroll has already been generated for ${data.staffName || data.staffId} in ${data.month}.`,
+        );
+      }
+      txn.set(payrollRef, {
+        ...data,
+        id,
+      } as PayrollRecord);
+    });
+    return id;
   }
 }
 

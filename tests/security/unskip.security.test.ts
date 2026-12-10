@@ -447,7 +447,7 @@ withEmulator('🔐 Unskip and Kitchen Security Rules', () => {
       subscriptionId: 'sub-a',
       date: '2099-12-31',
       mealTypes: ['lunch'],
-      status: 'processed',
+      status: 'pending',
       createdAt: new Date(),
     };
 
@@ -591,6 +591,15 @@ withEmulator('🔐 Unskip and Kitchen Security Rules', () => {
     it('16. DENY: Unauthenticated cannot create unskipRequest', async () => {
       const db = env.unauthenticatedContext().firestore();
       await assertFails(setDoc(doc(db, 'unskipRequests', 'req-anon'), validRequest));
+    });
+
+    // 17. Pre-processed status → DENY
+    it('17. DENY: Customer cannot create unskipRequest with status processed', async () => {
+      const db = env.authenticatedContext(CUSTOMER_A_UID).firestore();
+      await assertFails(setDoc(doc(db, 'unskipRequests', 'req-processed'), {
+        ...validRequest,
+        status: 'processed',
+      }));
     });
   });
 });

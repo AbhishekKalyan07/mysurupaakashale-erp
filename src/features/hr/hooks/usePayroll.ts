@@ -459,16 +459,22 @@ export function useGeneratePayroll() {
         "id" | "status" | "createdAt" | "updatedAt" | "paymentDate"
       >,
     ) => {
-      const id = crypto.randomUUID();
-      const record: PayrollRecord = {
+      const existingForMonth = await payrollRepository.getPayrollByMonth(
+        data.month,
+      );
+      if (existingForMonth.some((p) => p.staffId === data.staffId)) {
+        throw new Error(
+          `Payroll has already been generated for ${data.staffName || data.staffId} in ${data.month}.`,
+        );
+      }
+
+      const id = await payrollRepository.createIfAbsent({
         ...data,
-        id,
         status: "draft",
         paymentDate: null,
         createdAt: serverTimestamp() as unknown as Timestamp,
         updatedAt: serverTimestamp() as unknown as Timestamp,
-      };
-      await payrollRepository.create(record, id);
+      });
 
       const { uid, name, role: actorRole } = getActorIdentity(role);
       await auditRepository.logAction(
@@ -817,6 +823,9 @@ export function usePaySalary() {
 
       const { uid, name, role: actorRole } = getActorIdentity(role);
       const paymentDate = getTodayInTimezone();
+      const uniqueAdvanceIds = Array.from(
+        new Set(advancesToDeduct.filter(Boolean)),
+      );
       let staffIdForNotification = "";
       let monthForNotification = "";
 
@@ -841,7 +850,7 @@ export function usePaySalary() {
         monthForNotification = payrollData.month;
 
         // ── 2. Read and validate each selected advance inside the transaction ─
-        const advanceRefs = advancesToDeduct.map((id) =>
+        const advanceRefs = uniqueAdvanceIds.map((id) =>
           doc(db, "salaryAdvances", id),
         );
         const advanceDocs =
@@ -881,18 +890,22 @@ export function usePaySalary() {
           }
         }
 
-        // ── 3. Apply mutations atomically ───────────────────────────────────
+        // ── 3. Recompute advanceDeduction authoritatively & apply mutations ─
+        const computedAdvanceDeduction = advanceDocs.reduce(
+          (sum, adDoc) => sum + (Number(adDoc.data()?.amount) || 0),
+          0,
+        );
         const suggestedPayable =
-          payrollData.netSalary - advanceDeduction + otherAdjustments;
+          payrollData.netSalary - computedAdvanceDeduction + otherAdjustments;
 
         transaction.update(payrollRef, {
           status: "paid",
           paymentDate,
-          advanceDeduction,
+          advanceDeduction: computedAdvanceDeduction,
           otherAdjustments,
           suggestedPayable,
           amountPaid,
-          advancesDeducted: advancesToDeduct,
+          advancesDeducted: uniqueAdvanceIds,
           updatedAt: serverTimestamp(),
         });
 
@@ -917,7 +930,7 @@ export function usePaySalary() {
           amountPaid,
           advanceDeduction,
           otherAdjustments,
-          advancesDeducted: advancesToDeduct,
+          advancesDeducted: uniqueAdvanceIds,
           month: monthForNotification,
           staffId: staffIdForNotification,
         },

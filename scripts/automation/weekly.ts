@@ -29,7 +29,7 @@ function writeGitHubStepSummary(
     md += `| 🗄️ **Backup Archive** | \`${backupFilename}\` |\n`;
     md += `| 📏 **File Size** | ${fileSizeKb} KB |\n`;
     md += `| 📄 **Total Documents** | ${totalDocuments.toLocaleString()} records |\n`;
-    md += `| ⏳ **Retention Policy** | 90 Days (Stored in GitHub Artifacts) |\n`;
+    md += `| ⏳ **Retention Policy** | 30 Days (Encrypted GitHub Artifacts) |\n`;
 
     if (collections && Object.keys(collections).length > 0) {
       md += `\n### 📊 Collections Summary\n\n`;

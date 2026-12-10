@@ -18,6 +18,7 @@ import { getFirestore, Firestore, FieldValue } from 'firebase-admin/firestore';
 import * as dotenv from 'dotenv';
 import { resolve } from 'path';
 import * as fs from 'fs';
+import { enforceEmulatorGuard } from '../src/shared/lib/environmentGuard.node';
 
 // Load environment variables
 dotenv.config({ path: resolve(__dirname, '../.env.local') });
@@ -145,7 +146,25 @@ export async function migrateCustomerDisplayIds(
 // CLI Execution
 // ─────────────────────────────────────────────────────────────────────────────
 async function runCli() {
-  const isEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+  const args = process.argv.slice(2);
+  const confirmProd = args.includes('--confirm-production');
+  const projectArg = args.find((a) => a.startsWith('--project='));
+  const targetProject = projectArg ? projectArg.split('=')[1]?.trim() : '';
+
+  if (!confirmProd) {
+    enforceEmulatorGuard();
+  } else {
+    if (!targetProject || targetProject.includes('demo') || targetProject.includes('test')) {
+      console.error('[Migration] Error: --confirm-production requires a valid non-test --project=<projectId>.');
+      process.exit(1);
+    }
+    if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+      console.error('[Migration] Error: Unset emulator host variables before running --confirm-production.');
+      process.exit(1);
+    }
+  }
+
+  const isEmulator = !confirmProd;
 
   if (!getApps().length) {
     if (isEmulator) {
@@ -156,13 +175,18 @@ async function runCli() {
     } else {
       const saPath = resolve(__dirname, '../serviceAccountKey.json');
       if (fs.existsSync(saPath)) {
-        console.log(`[Migration] Connecting to Production Firestore using serviceAccountKey.json`);
         const serviceAccount = require(saPath);
+        if (serviceAccount.project_id && serviceAccount.project_id !== targetProject) {
+          console.error(`[Migration] Error: serviceAccountKey.json project_id "${serviceAccount.project_id}" != --project=${targetProject}`);
+          process.exit(1);
+        }
+        console.log(`[Migration] Connecting to Production Firestore (${targetProject}) using serviceAccountKey.json`);
         initializeApp({
           credential: cert(serviceAccount),
+          projectId: targetProject,
         });
       } else {
-        console.error('[Migration] Error: Neither FIRESTORE_EMULATOR_HOST nor serviceAccountKey.json was found.');
+        console.error('[Migration] Error: serviceAccountKey.json not found for production migration.');
         process.exit(1);
       }
     }

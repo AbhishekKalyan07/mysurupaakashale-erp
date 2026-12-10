@@ -5,6 +5,7 @@ import { subscriptionService } from "@/shared/services/business/subscriptionServ
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/shared/lib/queryKeys";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import type { Subscription } from "@/shared/types";
 import { XCircle, Calendar, PauseCircle } from "lucide-react";
 
@@ -66,7 +67,7 @@ export function PauseSubscriptionModal({
       onClose();
     } catch (err: unknown) {
       console.error("Failed to pause subscription:", err);
-      toast.error((err as Error).message || "Failed to pause subscription.");
+      toast.error(extractErrorMessage(err, "Failed to pause subscription."));
     } finally {
       setUpdating(false);
     }

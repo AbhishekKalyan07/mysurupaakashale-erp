@@ -8,6 +8,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 import { queryKeys } from "@/shared/lib/queryKeys";
 import toast from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 export function useDailyMenus() {
   return useQuery({
@@ -33,7 +34,7 @@ export function usePublishedDailyMenuByDate(date: string) {
 
 export function useCreateDailyMenu() {
   const queryClient = useQueryClient();
-  const { role } = useAuth();
+  const { role, profile } = useAuth();
 
   return useMutation({
     mutationFn: async (
@@ -43,9 +44,12 @@ export function useCreateDailyMenu() {
       >,
     ) => {
       const id = crypto.randomUUID();
+      const resolvedKitchenId =
+        menuData.kitchenId ?? (profile as any)?.kitchenId ?? undefined;
       await dailyMenuRepository.create(
         {
           ...menuData,
+          ...(resolvedKitchenId ? { kitchenId: resolvedKitchenId } : {}),
           createdAt: Timestamp.now(),
           updatedAt: Timestamp.now(),
           publishedAt: null,
@@ -74,7 +78,7 @@ export function useCreateDailyMenu() {
       toast.success("Menu created successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to create menu");
+      toast.error(extractErrorMessage(err, "Failed to create menu"));
     },
   });
 }
@@ -160,7 +164,7 @@ export function useUpdateDailyMenu() {
       toast.success("Menu updated successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to update menu");
+      toast.error(extractErrorMessage(err, "Failed to update menu"));
     },
   });
 }
@@ -191,7 +195,7 @@ export function useDeleteDailyMenu() {
       toast.success("Menu deleted successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to delete menu");
+      toast.error(extractErrorMessage(err, "Failed to delete menu"));
     },
   });
 }
@@ -202,6 +206,9 @@ export function usePublishDailyMenu() {
 
   return useMutation({
     mutationFn: async (menuId: string) => {
+      if (role !== "admin") {
+        throw new Error("Only administrators can publish daily menus.");
+      }
       const user = getAuth().currentUser;
       const targetMenu = await dailyMenuRepository.getById(menuId);
       if (!targetMenu) {
@@ -250,7 +257,7 @@ export function usePublishDailyMenu() {
       toast.success("Menu published successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to publish menu");
+      toast.error(extractErrorMessage(err, "Failed to publish menu"));
     },
   });
 }
@@ -261,6 +268,9 @@ export function useArchiveDailyMenu() {
 
   return useMutation({
     mutationFn: async (menuId: string) => {
+      if (role !== "admin") {
+        throw new Error("Only administrators can archive daily menus.");
+      }
       // Client-side archive
       await dailyMenuRepository.update(menuId, {
         status: "archived",
@@ -291,7 +301,7 @@ export function useArchiveDailyMenu() {
       toast.success("Menu archived successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to archive menu");
+      toast.error(extractErrorMessage(err, "Failed to archive menu"));
     },
   });
 }

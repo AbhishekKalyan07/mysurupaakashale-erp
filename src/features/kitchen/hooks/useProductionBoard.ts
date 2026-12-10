@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { orderRepository } from "@/shared/services/firestore/orderRepository";
 import {
@@ -11,6 +11,7 @@ import { queryKeys } from "@/shared/lib/queryKeys";
 import { getTodayIST } from "./useKitchenDashboard";
 import type { Order, OrderStatus } from "@/shared/types";
 import { useReferenceData } from "@/shared/hooks/useReferenceData";
+import { formatAllottedId } from "@/shared/utils/displayId";
 import { serverTimestamp } from "firebase/firestore";
 
 export { getTodayIST };
@@ -19,6 +20,29 @@ export type KitchenWorkflowStatus = Extract<
   OrderStatus,
   "scheduled" | "packing" | "packed" | "ready_for_pickup"
 >;
+
+export function buildKitchenCustomerMap(
+  orders: Array<Pick<Order, "customerId" | "customerName" | "customerCode">>,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  const hasResolvedName = new Set<string>();
+  for (const o of orders) {
+    if (!o.customerId) continue;
+    const explicitName = o.customerName?.trim();
+    if (explicitName) {
+      if (!hasResolvedName.has(o.customerId)) {
+        map.set(o.customerId, explicitName);
+        hasResolvedName.add(o.customerId);
+      }
+    } else if (!map.has(o.customerId)) {
+      map.set(
+        o.customerId,
+        formatAllottedId(o.customerCode, o.customerId, "customer"),
+      );
+    }
+  }
+  return map;
+}
 
 export function useProductionBoard() {
   const date = getTodayIST();
@@ -56,10 +80,37 @@ export function useProductionBoard() {
     enabled: isReady,
   });
 
-  // 2. Fetch Reference Data
-  const customerIds = orders.map((o) => o.customerId);
-  const { zoneMap, partnerMap, customerMap, isReferenceLoading } =
-    useReferenceData(customerIds);
+  // 2. Fetch Reference Data (skip customer & delivery_partner /users reads for kitchen role; rely on denormalized order fields)
+  const customerIds = useMemo(
+    () => (isKitchenStaff ? [] : orders.map((o) => o.customerId)),
+    [isKitchenStaff, orders],
+  );
+  const {
+    zoneMap,
+    partnerMap: fetchedPartnerMap,
+    customerMap: fetchedCustomerMap,
+    isReferenceLoading,
+  } = useReferenceData(customerIds, { includePartners: !isKitchenStaff });
+
+  const partnerMap = useMemo(() => {
+    if (!isKitchenStaff) return fetchedPartnerMap;
+    const map = new Map<string, string>();
+    for (const o of orders) {
+      if (o.deliveryPartnerId && !map.has(o.deliveryPartnerId)) {
+        map.set(
+          o.deliveryPartnerId,
+          o.driverName ||
+            formatAllottedId(undefined, o.deliveryPartnerId, "delivery_partner"),
+        );
+      }
+    }
+    return map;
+  }, [isKitchenStaff, fetchedPartnerMap, orders]);
+
+  const customerMap = useMemo(() => {
+    if (!isKitchenStaff) return fetchedCustomerMap;
+    return buildKitchenCustomerMap(orders);
+  }, [isKitchenStaff, fetchedCustomerMap, orders]);
 
   // 3. Daily Production State (Realtime)
   const [productionState, setProductionState] =

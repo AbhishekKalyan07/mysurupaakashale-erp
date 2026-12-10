@@ -1,13 +1,18 @@
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
-import { auth } from "@/shared/lib/firebase";
+import { auth, clearFirestorePersistence } from "@/shared/lib/firebase";
+import { queryClient } from "@/shared/lib/queryClient";
 import { userRepository } from "@/shared/services/firestore/userRepository";
 import { isRole, type Role } from "@/shared/constants/roles";
 import type { UserProfile } from "@/shared/types";
 import {
   signOutUser,
   handleGoogleRedirectResult,
+  isAuthTransactionPending,
+  subscribeAuthTransaction,
 } from "../services/authService";
+import * as authServiceModule from "../services/authService";
+import type { AuthTransactionKind } from "../services/authService";
 import type { AuthContextValue, AuthStatus } from "../types/auth.types";
 import { AuthContext } from "./authContextInstance";
 
@@ -52,9 +57,33 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<Role | null>(init.role);
-  const [error, setError] = useState<string | null>(null);
-  const preservedErrorRef = useRef<boolean>(false);
+  const roleRef = useRef<Role | null>(init.role);
+  roleRef.current = role;
+  const [error, setError] = useState<string | null>(() => {
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        const preserved = sessionStorage.getItem("auth_preserved_error");
+        if (preserved) {
+          sessionStorage.removeItem("auth_preserved_error");
+          return preserved;
+        }
+      }
+    } catch {}
+    return null;
+  });
+  const preservedErrorRef = useRef<string | null>(null);
+  const hasRestoredErrorRef = useRef<boolean>(error !== null);
   const backfillingDisplayIdRef = useRef<Set<string>>(new Set());
+  const prevUidRef = useRef<string | null>(init.uid);
+  const latestAuthUserRef = useRef<FirebaseUser | null>(null);
+  const deferredAuthEventRef = useRef<{
+    deferred: boolean;
+    user: FirebaseUser | null;
+    waitingForTxIds: Set<number> | null;
+  }>({ deferred: false, user: null, waitingForTxIds: null });
+  const authTransitionGenRef = useRef<number>(0);
+  const activePersistenceClearRef = useRef<Promise<boolean> | null>(null);
+  const isAwaitingProfileRef = useRef<boolean>(false);
 
   // 0. Handle Google Sign-In Redirects (PWA/Mobile)
   useEffect(() => {
@@ -71,59 +100,252 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   // 1. Resolve who's signed in via Firebase Auth
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(
-      auth,
-      (user) => {
-        if (!preservedErrorRef.current) {
-          setError(null);
-        } else {
-          preservedErrorRef.current = false;
-        }
-        setFirebaseUser(user);
-
-        if (!user) {
-          try {
-            localStorage.removeItem("last_active_uid");
-            const keysToRemove: string[] = [];
-            for (let i = 0; i < localStorage.length; i++) {
-              const key = localStorage.key(i);
-              if (
-                key &&
-                (key.startsWith("auth_cache_") || key.startsWith("pwa_"))
-              ) {
-                keysToRemove.push(key);
-              }
-            }
-            keysToRemove.forEach((k) => localStorage.removeItem(k));
-          } catch {}
-          setRole(null);
-          setProfile(null);
-          setStatus("unauthenticated");
-        } else {
-          try {
-            localStorage.setItem("last_active_uid", user.uid);
-          } catch {}
-
-          // SWR Cache Hydration: check if we have a cached authoritative role for this user
-          let cachedRole: Role | null = null;
-          try {
-            const cached = localStorage.getItem(`auth_cache_${user.uid}`);
-            if (cached) {
-              const parsed = JSON.parse(cached);
-              if (parsed && parsed.uid === user.uid && isRole(parsed.role)) {
-                cachedRole = parsed.role;
-              }
-            }
-          } catch {}
-
-          if (cachedRole) {
-            setRole(cachedRole);
-            setStatus("authenticated");
-          } else {
-            // Wait for authoritative profile from Firestore before switching to authenticated
-            setStatus("loading");
+    const clearSessionCaches = () => {
+      try {
+        localStorage.removeItem("last_active_uid");
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (
+            key &&
+            (key.startsWith("auth_cache_") ||
+              key.startsWith("auth_") ||
+              key.startsWith("pwa_") ||
+              key === "current_fcm_token")
+          ) {
+            keysToRemove.push(key);
           }
         }
+        keysToRemove.forEach((k) => localStorage.removeItem(k));
+        if (typeof sessionStorage !== "undefined") {
+          sessionStorage.clear();
+          if (preservedErrorRef.current) {
+            sessionStorage.setItem("auth_preserved_error", preservedErrorRef.current);
+          }
+        }
+      } catch {}
+      try {
+        queryClient.clear();
+      } catch {}
+    };
+
+    const runPersistenceCleanup = (): Promise<boolean> => {
+      if (typeof clearFirestorePersistence !== "function") {
+        return Promise.resolve(false);
+      }
+      const clearPromise = Promise.resolve(clearFirestorePersistence()).finally(
+        () => {
+          if (activePersistenceClearRef.current === clearPromise) {
+            activePersistenceClearRef.current = null;
+          }
+        },
+      );
+      activePersistenceClearRef.current = clearPromise;
+      return clearPromise;
+    };
+
+    const awaitPendingFirestoreReady = async (): Promise<void> => {
+      if (activePersistenceClearRef.current) {
+        await activePersistenceClearRef.current;
+      }
+      try {
+        const firebaseMod = await import("@/shared/lib/firebase");
+        if (typeof firebaseMod.waitForFirestoreReady === "function") {
+          await firebaseMod.waitForFirestoreReady();
+        }
+      } catch {
+        // Ignore when mocked without waitForFirestoreReady
+      }
+    };
+
+    const processAuthUser = (user: FirebaseUser | null) => {
+      const transitionGen = ++authTransitionGenRef.current;
+      const previousUid = prevUidRef.current;
+
+      if (!user) {
+        const hadActiveUser = previousUid !== null;
+        prevUidRef.current = null;
+        clearSessionCaches();
+        const preservedMsg = preservedErrorRef.current;
+        preservedErrorRef.current = null;
+        if (preservedMsg) {
+          setError(preservedMsg);
+        }
+        setFirebaseUser(null);
+        setRole(null);
+        roleRef.current = null;
+        setProfile(null);
+        setStatus("unauthenticated");
+
+        if (hadActiveUser && typeof clearFirestorePersistence === "function") {
+          void runPersistenceCleanup().then((wasTerminated) => {
+            if (
+              authTransitionGenRef.current !== transitionGen ||
+              latestAuthUserRef.current !== null
+            ) {
+              return;
+            }
+            if (wasTerminated && typeof window !== "undefined") {
+              const pathname = window.location.pathname;
+              // Always reload when Firestore was terminated so BaseRepository singletons
+              // bind to the fresh instance; preserved errors survive via sessionStorage.
+              if (!pathname.startsWith("/login") && !pathname.startsWith("/signup")) {
+                window.location.assign("/login");
+              } else {
+                window.location.reload();
+              }
+            } else if (!wasTerminated && preservedMsg) {
+              try {
+                if (typeof sessionStorage !== "undefined") {
+                  sessionStorage.removeItem("auth_preserved_error");
+                }
+              } catch {}
+            }
+          });
+        }
+        return;
+      }
+
+      const finishSignInTransition = () => {
+        if (
+          authTransitionGenRef.current !== transitionGen ||
+          latestAuthUserRef.current?.uid !== user.uid
+        ) {
+          return;
+        }
+        prevUidRef.current = user.uid;
+        setFirebaseUser(user);
+        try {
+          localStorage.setItem("last_active_uid", user.uid);
+        } catch {}
+
+        // SWR Cache Hydration: check if we have a cached authoritative role for this user
+        let cachedRole: Role | null = null;
+        try {
+          const cached = localStorage.getItem(`auth_cache_${user.uid}`);
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            if (parsed && parsed.uid === user.uid && isRole(parsed.role)) {
+              cachedRole = parsed.role;
+            }
+          }
+        } catch {}
+
+        if (cachedRole) {
+          setRole(cachedRole);
+          setStatus("authenticated");
+        } else {
+          // Wait for authoritative profile from Firestore before switching to authenticated
+          setStatus("loading");
+        }
+      };
+
+      const isUidSwitch = Boolean(previousUid && previousUid !== user.uid);
+      const hasPendingCleanup = activePersistenceClearRef.current !== null;
+
+      if (isUidSwitch || hasPendingCleanup) {
+        if (isUidSwitch) {
+          setFirebaseUser(null);
+          setProfile(null);
+          setRole(null);
+          roleRef.current = null;
+          clearSessionCaches();
+          prevUidRef.current = null;
+        }
+        setStatus("loading");
+
+        const cleanupStep = isUidSwitch
+          ? runPersistenceCleanup()
+          : awaitPendingFirestoreReady().then(() => false);
+
+        void cleanupStep.then(async (wasTerminated) => {
+          await awaitPendingFirestoreReady();
+          if (
+            authTransitionGenRef.current !== transitionGen ||
+            latestAuthUserRef.current?.uid !== user.uid
+          ) {
+            return;
+          }
+          if (isUidSwitch && wasTerminated && typeof window !== "undefined") {
+            window.location.reload();
+          }
+          finishSignInTransition();
+        });
+        return;
+      }
+
+      finishSignInTransition();
+    };
+
+    const getExpectedTxKind = (
+      user: FirebaseUser,
+    ): AuthTransactionKind | undefined => {
+      const providers = Array.isArray(user.providerData)
+        ? user.providerData.map((p) => p?.providerId).filter(Boolean)
+        : [];
+      const hasGoogle = providers.includes("google.com");
+      const hasPassword = providers.includes("password");
+      if (hasPassword && !hasGoogle) return "email";
+      if (hasGoogle && !hasPassword) return "google";
+      return undefined;
+    };
+
+    const unsubscribeAuth = onAuthStateChanged(
+      auth,
+      (user) => {
+        latestAuthUserRef.current = user;
+        if (user) {
+          hasRestoredErrorRef.current = false;
+          preservedErrorRef.current = null;
+          try {
+            if (typeof sessionStorage !== "undefined") {
+              sessionStorage.removeItem("auth_preserved_error");
+            }
+          } catch {}
+          setError(null);
+        } else if (!preservedErrorRef.current && !hasRestoredErrorRef.current) {
+          setError(null);
+        }
+
+        // Defer profile resolution while signUpCustomer / Google sign-in is still
+        // completing Firestore profile & phone-uniqueness verification.
+        if (user) {
+          const getTxIdsFn = Object.keys(authServiceModule).includes(
+            "getPendingAuthTransactionIds",
+          )
+            ? ((authServiceModule as any).getPendingAuthTransactionIds as
+                | ((kind?: AuthTransactionKind) => number[])
+                | undefined)
+            : undefined;
+          if (typeof getTxIdsFn === "function") {
+            const matchingIds = getTxIdsFn(getExpectedTxKind(user));
+            if (matchingIds.length > 0) {
+              deferredAuthEventRef.current = {
+                deferred: true,
+                user,
+                waitingForTxIds: new Set(matchingIds),
+              };
+              return;
+            }
+          } else if (
+            typeof isAuthTransactionPending === "function" &&
+            isAuthTransactionPending()
+          ) {
+            deferredAuthEventRef.current = {
+              deferred: true,
+              user,
+              waitingForTxIds: null,
+            };
+            return;
+          }
+        }
+
+        deferredAuthEventRef.current = {
+          deferred: false,
+          user: null,
+          waitingForTxIds: null,
+        };
+        processAuthUser(user);
       },
       (err) => {
         console.error("[auth] onAuthStateChanged error:", err);
@@ -131,7 +353,46 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setStatus("unauthenticated");
       },
     );
-    return unsubscribe;
+
+    const unsubscribeTx =
+      typeof subscribeAuthTransaction === "function"
+        ? subscribeAuthTransaction(() => {
+            if (!deferredAuthEventRef.current.deferred) return;
+            const { user: deferredUser, waitingForTxIds } =
+              deferredAuthEventRef.current;
+            const getTxIdsFn = Object.keys(authServiceModule).includes(
+              "getPendingAuthTransactionIds",
+            )
+              ? ((authServiceModule as any).getPendingAuthTransactionIds as
+                  | ((kind?: AuthTransactionKind) => number[])
+                  | undefined)
+              : undefined;
+            if (waitingForTxIds && typeof getTxIdsFn === "function") {
+              const activeIds = new Set(getTxIdsFn());
+              for (const id of waitingForTxIds) {
+                if (activeIds.has(id)) {
+                  return;
+                }
+              }
+            } else if (
+              typeof isAuthTransactionPending === "function" &&
+              isAuthTransactionPending()
+            ) {
+              return;
+            }
+            deferredAuthEventRef.current = {
+              deferred: false,
+              user: null,
+              waitingForTxIds: null,
+            };
+            processAuthUser(deferredUser);
+          })
+        : () => {};
+
+    return () => {
+      unsubscribeAuth();
+      unsubscribeTx();
+    };
   }, [init.status, init.uid]);
 
   // 2. Fetch their Firestore profile to determine their Role (Phase 3: No Custom Claims)
@@ -144,23 +405,74 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     // Safety timeout: if the Firestore subscription hasn't resolved after an
     // extended wait, show an error state and cleanly sign out if the profile never existed.
-    const timeoutId = setTimeout(() => {
-      // If we are already authenticated from local cache and the browser is offline,
-      // preserve offline access — do not drop the session.
-      if (typeof navigator !== "undefined" && !navigator.onLine && role) {
-        console.warn("[auth] Offline: Preserving cached role session.");
+    // Skip while on /signup so multi-step Google redirect / account creation is never aborted mid-flow.
+    const abortWithPreservedError = (message: string) => {
+      preservedErrorRef.current = message;
+      try {
+        if (typeof sessionStorage !== "undefined") {
+          sessionStorage.setItem("auth_preserved_error", message);
+        }
+      } catch {}
+      setError(message);
+      Promise.resolve(signOutUser()).catch(() =>
+        setStatus("unauthenticated"),
+      );
+    };
+
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const scheduleProfileTimeout = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      const isSignupRoute =
+        typeof window !== "undefined" &&
+        window.location.pathname.startsWith("/signup");
+      if (isSignupRoute) {
+        timeoutId = null;
         return;
       }
+      timeoutId = setTimeout(() => {
+        if (
+          typeof window !== "undefined" &&
+          window.location.pathname.startsWith("/signup")
+        ) {
+          return;
+        }
+        // If we are already authenticated from local cache and the browser is offline,
+        // preserve offline access — do not drop the session.
+        if (typeof navigator !== "undefined" && !navigator.onLine && roleRef.current) {
+          console.warn("[auth] Offline: Preserving cached role session.");
+          return;
+        }
 
-      console.error(
-        "[auth] Profile load timed out after 20s — entering error state.",
-      );
-      preservedErrorRef.current = true;
-      setError(
-        "Could not load your profile. Please check your connection or try signing in again.",
-      );
-      Promise.resolve(signOutUser()).catch(() => setStatus("unauthenticated"));
-    }, 20000);
+        console.error(
+          "[auth] Profile load timed out after 20s — entering error state.",
+        );
+        abortWithPreservedError(
+          "Could not load your profile. Please check your connection or try signing in again.",
+        );
+      }, 20000);
+    };
+
+    isAwaitingProfileRef.current = true;
+    scheduleProfileTimeout();
+    const handleRouteChange = () => {
+      if (!isAwaitingProfileRef.current) return;
+      scheduleProfileTimeout();
+    };
+    let originalPushState: typeof window.history.pushState | null = null;
+    let originalReplaceState: typeof window.history.replaceState | null = null;
+    if (typeof window !== "undefined") {
+      window.addEventListener("popstate", handleRouteChange);
+      originalPushState = window.history.pushState;
+      originalReplaceState = window.history.replaceState;
+      window.history.pushState = function (...args) {
+        originalPushState!.apply(this, args);
+        handleRouteChange();
+      };
+      window.history.replaceState = function (...args) {
+        originalReplaceState!.apply(this, args);
+        handleRouteChange();
+      };
+    }
 
     if (import.meta.env.DEV) {
       console.log("[auth] Subscribing to UID:", uid);
@@ -172,13 +484,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
           console.log("[auth] Received profile data:", data);
         }
         if (data && data.isActive === false) {
-          clearTimeout(timeoutId);
-          preservedErrorRef.current = true;
-          setError(
+          isAwaitingProfileRef.current = false;
+          if (timeoutId) clearTimeout(timeoutId);
+          abortWithPreservedError(
             "Your account has been deactivated. Please contact support.",
-          );
-          Promise.resolve(signOutUser()).catch(() =>
-            setStatus("unauthenticated"),
           );
           return;
         }
@@ -186,22 +495,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setProfile(data);
 
         if (data) {
-          // Automatic backfill: if the user document lacks a displayId, generate and persist it
+          // Automatic backfill: if the user document lacks a displayId, allocate and persist it atomically
           if (
             !data.displayId &&
             data.role === "customer" &&
-            typeof userRepository.generateNextDisplayId === "function" &&
-            typeof userRepository.update === "function" &&
-            !backfillingDisplayIdRef.current.has(uid)
+            !backfillingDisplayIdRef.current.has(uid) &&
+            typeof userRepository.assignMissingCustomerDisplayId === "function"
           ) {
             backfillingDisplayIdRef.current.add(uid);
             userRepository
-              .generateNextDisplayId(data.role, data.fullName)
-              .then(async (newDisplayId) => {
-                await userRepository.update(uid, {
-                  displayId: newDisplayId,
-                } as any);
-              })
+              .assignMissingCustomerDisplayId(uid)
               .catch((err) => {
                 backfillingDisplayIdRef.current.delete(uid);
                 console.error("[auth] Failed to backfill displayId for user:", err);
@@ -209,16 +512,16 @@ export function AuthProvider({ children }: AuthProviderProps) {
           }
 
           if (!isRole(data.role)) {
-            clearTimeout(timeoutId);
-            preservedErrorRef.current = true;
-            setError(`Invalid or missing role on profile: ${data.role}`);
-            Promise.resolve(signOutUser()).catch(() =>
-              setStatus("unauthenticated"),
+            isAwaitingProfileRef.current = false;
+            if (timeoutId) clearTimeout(timeoutId);
+            abortWithPreservedError(
+              `Invalid or missing role on profile: ${data.role}`,
             );
             return;
           }
 
-          clearTimeout(timeoutId);
+          isAwaitingProfileRef.current = false;
+          if (timeoutId) clearTimeout(timeoutId);
           // Persist the authoritative role to cache for the next cold boot
           try {
             localStorage.setItem(
@@ -244,17 +547,28 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
       },
       (err) => {
-        clearTimeout(timeoutId);
+        isAwaitingProfileRef.current = false;
+        if (timeoutId) clearTimeout(timeoutId);
         console.error("[auth] Failed to subscribe to user profile:", err);
-        setError("Could not load your profile.");
         setStatus("unauthenticated");
+        abortWithPreservedError("Could not load your profile.");
       },
     );
     return () => {
-      clearTimeout(timeoutId);
+      isAwaitingProfileRef.current = false;
+      if (timeoutId) clearTimeout(timeoutId);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("popstate", handleRouteChange);
+        if (originalPushState) {
+          window.history.pushState = originalPushState;
+        }
+        if (originalReplaceState) {
+          window.history.replaceState = originalReplaceState;
+        }
+      }
       unsubscribe();
     };
-  }, [firebaseUser?.uid, role]);
+  }, [firebaseUser?.uid]);
   // 3. Signal that critical startup (Auth + Profile resolution) is complete
   useEffect(() => {
     if (status !== "loading") {

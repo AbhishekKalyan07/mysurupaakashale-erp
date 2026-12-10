@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc } from '@firebase/firestore';
 
+if (process.env.CI === 'true' && !process.env.FIRESTORE_EMULATOR_HOST) {
+  throw new Error('FIRESTORE_EMULATOR_HOST must be set in CI to run delivery-e2e integration tests.');
+}
 const withFirestoreEmulator = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
 
 withFirestoreEmulator('Delivery Operations E2E Integration', () => {
@@ -24,20 +27,20 @@ withFirestoreEmulator('Delivery Operations E2E Integration', () => {
 
       await Promise.all([
         setDoc(doc(db, 'users', 'admin'), { id: 'admin', role: 'admin' }),
-        setDoc(doc(db, 'users', 'kitchen'), { id: 'kitchen', role: 'kitchen' }),
+        setDoc(doc(db, 'users', 'kitchen'), { id: 'kitchen', role: 'kitchen', kitchenId: 'kitchen_main' }),
         setDoc(doc(db, 'users', 'driver1'), { id: 'driver1', role: 'delivery_partner' }),
         setDoc(doc(db, 'users', 'driver2'), { id: 'driver2', role: 'delivery_partner' }),
         setDoc(doc(db, 'users', 'customer1'), { id: 'customer1', role: 'customer' }),
         
         // Orders for driver1
-        setDoc(doc(db, 'orders', 'order1'), { date: today, customerId: 'customer1', deliveryPartnerId: 'driver1', status: 'scheduled' }),
-        setDoc(doc(db, 'orders', 'order2'), { date: today, customerId: 'customer2', deliveryPartnerId: 'driver1', status: 'scheduled' }),
+        setDoc(doc(db, 'orders', 'order1'), { date: today, customerId: 'customer1', deliveryPartnerId: 'driver1', kitchenId: 'kitchen_main', status: 'scheduled' }),
+        setDoc(doc(db, 'orders', 'order2'), { date: today, customerId: 'customer2', deliveryPartnerId: 'driver1', kitchenId: 'kitchen_main', status: 'scheduled' }),
         
         // Order for driver2
-        setDoc(doc(db, 'orders', 'order3'), { date: today, customerId: 'customer3', deliveryPartnerId: 'driver2', status: 'scheduled' }),
+        setDoc(doc(db, 'orders', 'order3'), { date: today, customerId: 'customer3', deliveryPartnerId: 'driver2', kitchenId: 'kitchen_main', status: 'scheduled' }),
         
         // Unassigned order
-        setDoc(doc(db, 'orders', 'order4'), { date: today, customerId: 'customer4', deliveryPartnerId: null, status: 'scheduled' }),
+        setDoc(doc(db, 'orders', 'order4'), { date: today, customerId: 'customer4', deliveryPartnerId: null, kitchenId: 'kitchen_main', status: 'scheduled' }),
 
         // Initial Day States
         setDoc(doc(db, 'dailyProductionStates', today), { id: today, status: 'open' }),
@@ -124,6 +127,7 @@ withFirestoreEmulator('Delivery Operations E2E Integration', () => {
 
       await assertSucceeds(updateDoc(doc(driver1, 'orders', 'order1'), { status: 'delivered' }));
       await assertSucceeds(updateDoc(doc(driver1, 'orders', 'order2'), { status: 'failed_delivery', deliveryResult: { reasonCode: 'no_answer' } }));
+      await assertSucceeds(updateDoc(doc(driver1, 'orders', 'order2'), { status: 'returned_delivery', deliveryResult: { reasonCode: 'returned_to_kitchen' } }));
       await assertSucceeds(updateDoc(doc(driver2, 'orders', 'order3'), { status: 'returned_delivery', deliveryResult: { reasonCode: 'refused' } }));
     });
 

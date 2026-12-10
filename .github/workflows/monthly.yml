@@ -2,7 +2,8 @@ name: Monthly Automation Tasks
 
 on:
   schedule:
-    # 18:35 UTC is 00:05 IST on 1st. We run on the 28th-31st and conditionally execute if tomorrow is the 1st in UTC.
+    # 18:35 UTC on days 28-31 UTC corresponds to 00:05 IST on the 29th-1st (depending on month length).
+    # check-schedule verifies IST day == 01 so GitHub cron jitter never skips the 1st-of-month IST run.
     - cron: '35 18 28-31 * *'
   workflow_dispatch:
     inputs:
@@ -11,6 +12,9 @@ on:
         required: false
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   check-schedule:
     name: Check Execution Trigger
@@ -18,17 +22,18 @@ jobs:
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - name: Verify end of month or manual dispatch
+      - name: Verify 1st of month in IST or manual dispatch
         id: check
         run: |
+          IST_DAY=$(TZ='Asia/Kolkata' date +%d)
           if [ "${{ github.event_name }}" != "schedule" ]; then
             echo "Execution triggered manually via workflow_dispatch. Proceeding."
             echo "should_run=true" >> $GITHUB_OUTPUT
-          elif [ "$(date -u -d 'tomorrow' +%d)" = "01" ]; then
-            echo "Month-end reached (18:30 UTC = 00:00 IST on 1st of next month). Proceeding."
+          elif [ "$IST_DAY" = "01" ]; then
+            echo "1st of the month reached in IST ($(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M:%S IST')). Proceeding."
             echo "should_run=true" >> $GITHUB_OUTPUT
           else
-            echo "Not the last day of the month in UTC. Skipping scheduled run."
+            echo "Not the 1st of the month in IST (IST day: $IST_DAY). Skipping scheduled run."
             echo "should_run=false" >> $GITHUB_OUTPUT
           fi
 
@@ -38,6 +43,15 @@ jobs:
     needs: check-schedule
     if: needs.check-schedule.outputs.should_run == 'true'
     steps:
+      - name: Verify Backup Encryption Key
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "::error::BACKUP_ENCRYPTION_KEY secret is empty or missing. Refusing to run unencrypted backup job."
+            exit 1
+          fi
+
       - name: Checkout Code
         uses: actions/checkout@v4
 
@@ -62,13 +76,28 @@ jobs:
           TARGET_MONTH: ${{ inputs.target_month }}
         run: npx vite-node --config vite.config.ts scripts/automation/monthly.ts
 
-      - name: Upload Monthly Reports and Backups
+      - name: Encrypt Monthly Backup and Report Artifacts
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "::error::BACKUP_ENCRYPTION_KEY secret is empty or missing."
+            exit 1
+          fi
+          shopt -s nullglob
+          for f in backup/*.json reports/*; do
+            [ -f "$f" ] || continue
+            [[ "$f" == *.enc ]] && continue
+            openssl enc -aes-256-cbc -salt -pbkdf2 -in "$f" -out "${f}.enc" -pass env:BACKUP_ENCRYPTION_KEY
+            rm -f "$f"
+          done
+
+      - name: Upload Encrypted Monthly Reports and Backups
         uses: actions/upload-artifact@v4
         with:
           name: monthly-maintenance-${{ github.run_id }}
           path: |
-            backup/
-            reports/
+            backup/*.enc
+            reports/*.enc
           if-no-files-found: warn
-          retention-days: 90
-
+          retention-days: 30

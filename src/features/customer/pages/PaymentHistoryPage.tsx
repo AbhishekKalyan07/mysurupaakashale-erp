@@ -318,6 +318,21 @@ function PaymentRow({ payment }: { payment: ManualPayment }) {
 export function PaymentHistoryPage() {
   const [activeTab, setActiveTab] = useState<"invoices" | "payments">("invoices");
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
+  const [submittingInvoiceIds, setSubmittingInvoiceIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const handleSubmittingChange = (invId: string, submitting: boolean) => {
+    setSubmittingInvoiceIds((prev) => {
+      const next = new Set(prev);
+      if (submitting) {
+        next.add(invId);
+      } else {
+        next.delete(invId);
+      }
+      return next;
+    });
+  };
 
   const {
     data: payments,
@@ -482,6 +497,7 @@ export function PaymentHistoryPage() {
                   </PremiumButton>
                 </div>
                 <ManualPaymentPanel
+                  key={selectedInvoice.id}
                   subscriptionId={
                     selectedInvoice.subscriptionId ||
                     activeSubscription?.id ||
@@ -490,6 +506,8 @@ export function PaymentHistoryPage() {
                   invoiceId={selectedInvoice.id}
                   amount={getInvoiceRemainingDue(selectedInvoice)}
                   purpose="usage"
+                  isSubmittingExternal={submittingInvoiceIds.has(selectedInvoice.id)}
+                  onSubmittingChange={handleSubmittingChange}
                   onClose={() => setSelectedInvoice(null)}
                   onSuccess={() => {
                     setSelectedInvoice(null);

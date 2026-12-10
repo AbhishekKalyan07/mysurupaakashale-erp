@@ -272,7 +272,7 @@ export class DeliveryService {
 
     await orderRepository.update(orderId, {
       status: "failed_delivery",
-      failureReason: reason,
+      deliveryNotes: reason,
     } as any);
   }
 
@@ -288,7 +288,10 @@ export class DeliveryService {
     if (order.status === "returned_delivery") return;
     if (order.deliveryPartnerId !== driverId)
       throw new Error("Cannot update order assigned to another driver.");
-    if (order.status !== "failed_delivery")
+    if (
+      order.status !== "failed_delivery" &&
+      order.status !== "out_for_delivery"
+    )
       throw new Error(
         `Cannot transition from ${order.status} to returned_delivery.`,
       );

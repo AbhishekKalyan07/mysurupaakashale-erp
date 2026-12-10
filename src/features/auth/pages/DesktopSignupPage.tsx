@@ -68,6 +68,7 @@ export function DesktopSignupPage() {
   });
 
   const onSubmit = async (values: ExtendedSignupFormValues) => {
+    if (googleLoading) return;
     setFormError(null);
     try {
       await signUpCustomer(
@@ -84,7 +85,7 @@ export function DesktopSignupPage() {
   };
 
   const handleGoogleSignUpClick = async () => {
-    if (googleLoading) return;
+    if (googleLoading || isSubmitting) return;
     setFormError(null);
     setGoogleLoading(true);
     try {
@@ -187,8 +188,9 @@ export function DesktopSignupPage() {
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#5a4a44] p-1"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-[#5a4a44] p-2 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 >
                   {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
                 </button>
@@ -211,8 +213,13 @@ export function DesktopSignupPage() {
                 />
                 <button
                   type="button"
+                  aria-label={
+                    showConfirmPassword
+                      ? "Hide confirm password"
+                      : "Show confirm password"
+                  }
                   onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-[#5a4a44] p-1"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 text-[#5a4a44] p-2 min-w-[44px] min-h-[44px] flex items-center justify-center"
                 >
                   {showConfirmPassword ? (
                     <EyeOff size={20} />
@@ -266,7 +273,7 @@ export function DesktopSignupPage() {
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || googleLoading}
             className="w-full h-11 rounded-xl bg-[#5c1417] hover:bg-[#470f12] text-white font-semibold text-[17px] shadow-md transition-colors flex justify-center items-center"
           >
             {isSubmitting ? (
@@ -286,7 +293,7 @@ export function DesktopSignupPage() {
           <button
             type="button"
             onClick={handleGoogleSignUpClick}
-            disabled={googleLoading}
+            disabled={googleLoading || isSubmitting}
             className="w-full h-11 rounded-xl border border-[#e8ded2] bg-white hover:bg-stone-50 text-[#2c150c] font-semibold text-[15px] flex items-center justify-center gap-3 shadow-sm transition-all"
           >
             {googleLoading ? (

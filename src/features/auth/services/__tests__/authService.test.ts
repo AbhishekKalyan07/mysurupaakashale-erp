@@ -66,6 +66,7 @@ vi.mock("@/shared/lib/firebase", () => ({
   auth: { name: "mock-auth" },
   db: { name: "mock-db" },
   functions: { name: "mock-functions" },
+  clearFirestorePersistence: vi.fn().mockResolvedValue(false),
 }));
 
 vi.mock("firebase/functions", () => ({
@@ -78,6 +79,8 @@ vi.mock("@/shared/services/firestore/userRepository", () => ({
     create: vi.fn(),
     update: vi.fn(),
     generateNextDisplayId: vi.fn(),
+    createCustomerProfileWithDisplayId: vi.fn(),
+    assignMissingCustomerDisplayId: vi.fn(),
   },
 }));
 
@@ -93,6 +96,9 @@ import {
   signUpWithGoogle,
   cancelGoogleSignup,
   handleGoogleRedirectResult,
+  isAuthTransactionPending,
+  getPendingAuthTransactionIds,
+  subscribeAuthTransaction,
 } from "../authService";
 
 describe("authService - signUpCustomer Failure Injections", () => {
@@ -113,6 +119,8 @@ describe("authService - signUpCustomer Failure Injections", () => {
     mockGetDoc.mockResolvedValue({ exists: () => false }); // Phone does not exist by default
 
     vi.mocked(userRepository.generateNextDisplayId).mockResolvedValue("MP-001");
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockResolvedValue("MP-001");
+    vi.mocked(userRepository.assignMissingCustomerDisplayId).mockResolvedValue("MP-001");
 
     mockBatch = {
       set: vi.fn(),
@@ -126,7 +134,9 @@ describe("authService - signUpCustomer Failure Injections", () => {
   });
 
   it("cleans up and deletes Auth user if phone already exists", async () => {
-    mockBatch.commit.mockRejectedValue({ code: "permission-denied" });
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce({
+      code: "permission-denied",
+    });
 
     await expect(
       signUpCustomer("test@test.com", "password", "Test User", "+1234567890"),
@@ -135,8 +145,8 @@ describe("authService - signUpCustomer Failure Injections", () => {
     expect(mockUserDelete).toHaveBeenCalledTimes(1);
   });
 
-  it("cleans up and deletes Auth user if generateNextDisplayId throws an error", async () => {
-    vi.mocked(userRepository.generateNextDisplayId).mockRejectedValueOnce(
+  it("cleans up and deletes Auth user if atomic customer profile/ID creation throws an error", async () => {
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
       new Error("ID generation failed"),
     );
 
@@ -155,12 +165,14 @@ describe("authService - signUpCustomer Failure Injections", () => {
     ).rejects.toThrow("Profile update failed");
 
     expect(mockUserDelete).toHaveBeenCalledTimes(1);
-    // Batch commit shouldn't be called because updateProfile failed before batch was created
-    expect(mockBatch.commit).not.toHaveBeenCalled();
+    // Profile transaction shouldn't run because updateProfile failed first
+    expect(userRepository.createCustomerProfileWithDisplayId).not.toHaveBeenCalled();
   });
 
   it("cleans up and deletes Auth user if batch commit throws an error", async () => {
-    mockBatch.commit.mockRejectedValue(new Error("Batch commit failed"));
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
+      new Error("Batch commit failed"),
+    );
 
     await expect(
       signUpCustomer("test@test.com", "password", "Test User", "9876543210"),
@@ -170,7 +182,9 @@ describe("authService - signUpCustomer Failure Injections", () => {
   });
 
   it("signs out the user if credential.user.delete() fails during cleanup", async () => {
-    mockBatch.commit.mockRejectedValue(new Error("Batch commit failed"));
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
+      new Error("Batch commit failed"),
+    );
     mockUserDelete.mockRejectedValue(
       new Error("Auth user deletion failed (requires recent login)"),
     );
@@ -206,7 +220,9 @@ describe("authService - mapAuthError", () => {
     );
     expect(
       mapAuthError({ code: "auth/user-not-found" }, "resetPassword"),
-    ).toBe("No account found with this email address.");
+    ).toBe(
+      "If an account exists with this email, a password reset link has been sent.",
+    );
     expect(mapAuthError({ code: "auth/user-not-found" }, "login")).toBe(
       "Incorrect email or password.",
     );
@@ -221,6 +237,8 @@ describe("authService - additional helper functions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGetDoc.mockResolvedValue({ exists: () => false });
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockResolvedValue("MP-001");
+    vi.mocked(userRepository.assignMissingCustomerDisplayId).mockResolvedValue("MP-001");
 
 
     const mockBatch = {
@@ -247,6 +265,21 @@ describe("authService - additional helper functions", () => {
     mockSendPasswordResetEmail.mockResolvedValue(undefined);
     await resetPassword("test@example.com");
     expect(mockSendPasswordResetEmail).toHaveBeenCalled();
+  });
+
+  it("resetPassword resolves cleanly when auth/user-not-found is thrown", async () => {
+    mockSendPasswordResetEmail.mockRejectedValueOnce({
+      code: "auth/user-not-found",
+    });
+    await expect(
+      resetPassword("missing@example.com"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("resetPassword rethrows errors other than auth/user-not-found", async () => {
+    const err = { code: "auth/invalid-email" };
+    mockSendPasswordResetEmail.mockRejectedValueOnce(err);
+    await expect(resetPassword("bad-email")).rejects.toBe(err);
   });
 
   it("authenticateWithGoogleForSignup runs popup and checks user profile", async () => {
@@ -292,11 +325,9 @@ describe("authService - additional helper functions", () => {
       signUpWithGoogle(mockGUser, "9876543210", "pass"),
     ).rejects.toThrow("Google account is missing an email address.");
 
-    const mockFailingBatch = {
-      set: vi.fn(),
-      commit: vi.fn().mockRejectedValue(new Error("Tx fail")),
-    };
-    (mockWriteBatch as any).mockReturnValue(mockFailingBatch);
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce(
+      new Error("Tx fail"),
+    );
     const mockGUser2 = {
       uid: "g123",
       email: "g@test.com",
@@ -306,11 +337,9 @@ describe("authService - additional helper functions", () => {
       signUpWithGoogle(mockGUser2, "9876543210", "pass"),
     ).rejects.toThrow("Tx fail");
 
-    const mockPermissionDeniedBatch = {
-      set: vi.fn(),
-      commit: vi.fn().mockRejectedValue({ code: "permission-denied" }),
-    };
-    (mockWriteBatch as any).mockReturnValue(mockPermissionDeniedBatch);
+    vi.mocked(userRepository.createCustomerProfileWithDisplayId).mockRejectedValueOnce({
+      code: "permission-denied",
+    });
     const mockGUser3 = {
       uid: "g123",
       email: "g@test.com",
@@ -427,7 +456,7 @@ describe("authService - additional helper functions", () => {
     const result = await handleGoogleRedirectResult();
     expect(result).toEqual(mockCred);
     expect(userRepository.getById).toHaveBeenCalledWith("redir-123");
-    expect(userRepository.create).toHaveBeenCalled();
+    expect(userRepository.createCustomerProfileWithDisplayId).toHaveBeenCalled();
   });
 
   it("handleGoogleRedirectResult updates profile if existing and returns credential", async () => {
@@ -451,5 +480,147 @@ describe("authService - additional helper functions", () => {
     expect(userRepository.update).toHaveBeenCalledWith("redir-existing", expect.objectContaining({
       googleConnected: true,
     }));
+  });
+
+  it("handleGoogleRedirectResult marks isAuthTransactionPending while completing redirect (M7)", async () => {
+    let pendingDuringRedirect = false;
+    mockGetRedirectResult.mockImplementationOnce(async () => {
+      pendingDuringRedirect = isAuthTransactionPending();
+      return null;
+    });
+
+    await handleGoogleRedirectResult();
+    expect(pendingDuringRedirect).toBe(true);
+    expect(isAuthTransactionPending()).toBe(false);
+  });
+
+  it("signInWithGoogle uses signInWithRedirect on iOS standalone (navigator.standalone = true) (R4.8)", async () => {
+    const originalNav = window.navigator;
+    Object.defineProperty(window, "navigator", {
+      configurable: true,
+      value: {
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        standalone: true,
+        maxTouchPoints: 0,
+      },
+    });
+
+    try {
+      mockSignInWithRedirect.mockResolvedValueOnce(undefined);
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).not.toHaveBeenCalled();
+      expect(mockSignInWithRedirect).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: originalNav,
+      });
+    }
+  });
+
+  it("signInWithGoogle uses signInWithRedirect on iOS and iPadOS non-standalone browsers while keeping popup on desktop (R4.8)", async () => {
+    const originalNav = window.navigator;
+    try {
+      // iPhone Safari non-standalone
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          userAgent:
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+          standalone: false,
+          maxTouchPoints: 5,
+        },
+      });
+      mockSignInWithRedirect.mockResolvedValueOnce(undefined);
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).not.toHaveBeenCalled();
+      expect(mockSignInWithRedirect).toHaveBeenCalledTimes(1);
+
+      vi.clearAllMocks();
+
+      // iPadOS 17 Desktop-mode Safari (Macintosh + maxTouchPoints > 1)
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          userAgent:
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+          standalone: false,
+          maxTouchPoints: 5,
+        },
+      });
+      mockSignInWithRedirect.mockResolvedValueOnce(undefined);
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).not.toHaveBeenCalled();
+      expect(mockSignInWithRedirect).toHaveBeenCalledTimes(1);
+
+      vi.clearAllMocks();
+
+      // Standard Android Chrome keeps popup
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: {
+          userAgent:
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+          maxTouchPoints: 5,
+        },
+      });
+      mockSignInWithPopup.mockResolvedValueOnce({
+        user: { uid: "android-g1", email: "a@test.com", displayName: "A" },
+      });
+      await signInWithGoogle();
+      expect(mockSignInWithPopup).toHaveBeenCalledTimes(1);
+      expect(mockSignInWithRedirect).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "navigator", {
+        configurable: true,
+        value: originalNav,
+      });
+    }
+  });
+
+  it("isolates concurrent email and Google auth transaction tokens (R4.10)", async () => {
+    let resolveGooglePopup!: (value: any) => void;
+    mockSignInWithPopup.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveGooglePopup = resolve;
+        }),
+    );
+
+    const listenerCalls: Array<number | undefined> = [];
+    const unsubscribe = subscribeAuthTransaction((settledId) => {
+      listenerCalls.push(settledId);
+    });
+
+    try {
+      const googlePromise = signInWithGoogle();
+      // Wait a microtask for waitForFirestoreReady inside runAuthTransaction
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(isAuthTransactionPending("google")).toBe(true);
+      expect(isAuthTransactionPending("email")).toBe(false);
+
+      mockCreateUserWithEmailAndPassword.mockResolvedValueOnce({
+        user: { uid: "email-u1", emailVerified: false },
+      });
+      mockUpdateProfile.mockResolvedValueOnce(undefined);
+
+      await signUpCustomer("e@test.com", "secret123", "Email User", "9876543210");
+
+      // Email transaction settled and notified listeners even while Google popup stays open
+      expect(isAuthTransactionPending("email")).toBe(false);
+      expect(getPendingAuthTransactionIds("email")).toEqual([]);
+      expect(isAuthTransactionPending("google")).toBe(true);
+      expect(getPendingAuthTransactionIds("google")).toHaveLength(1);
+      expect(listenerCalls.length).toBeGreaterThanOrEqual(1);
+
+      resolveGooglePopup({
+        user: { uid: "g-u1", email: "g@test.com", displayName: "G User" },
+      });
+      await googlePromise;
+      expect(isAuthTransactionPending()).toBe(false);
+    } finally {
+      unsubscribe();
+    }
   });
 });

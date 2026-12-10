@@ -9,6 +9,10 @@ export interface BusinessSettings {
     supportPhone: string;
     address: string;
     upiId?: string;
+    bankName?: string;
+    bankAccountNumber?: string;
+    bankIfsc?: string;
+    bankAccountHolder?: string;
   };
   financials: {
     gstPercentage: number;
@@ -83,6 +87,10 @@ export const DEFAULT_COMPANY_PROFILE = {
   supportPhone: "9880425089",
   address: "Gokulam 3rd Stage, Mysuru - 570002",
   upiId: "mysuru.paakashale@upi",
+  bankName: "",
+  bankAccountNumber: "",
+  bankIfsc: "",
+  bankAccountHolder: "",
 } as const;
 
 /**

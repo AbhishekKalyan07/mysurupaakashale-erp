@@ -43,12 +43,13 @@ vi.mock('firebase/firestore', async (importOriginal) => {
           {
             id: 'doc1',
             data: () => ({ customerId: 'c1', subscriptionId: 's1', date: '2026-09-04', mealTypes: ['breakfast'] }),
-            ref: { id: 'ref1' }
+            ref: { id: 'ref1', parent: { parent: { id: 'doc1' } } }
           }
         ]
       };
     }),
     collection: vi.fn(),
+    collectionGroup: vi.fn(),
     doc: vi.fn(() => ({ id: 'doc-id' })),
     query: vi.fn(),
     updateDoc: vi.fn(),
@@ -68,8 +69,8 @@ vi.mock('firebase/storage', () => ({
   uploadBytes: vi.fn()
 }));
 
-vi.mock('exceljs', () => {
-  class Workbook {
+vi.mock('@/shared/utils/xlsxWriter', () => {
+  class SimpleWorkbook {
     addWorksheet() {
       return {
         columns: [],
@@ -80,7 +81,7 @@ vi.mock('exceljs', () => {
       writeBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8))
     };
   }
-  return { default: { Workbook }, Workbook };
+  return { SimpleWorkbook };
 });
 
 vi.mock('@/shared/lib/firebase', () => ({ 

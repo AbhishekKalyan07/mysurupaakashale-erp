@@ -140,17 +140,30 @@ export function useUpdateLeaveStatus() {
             );
 
             const strandedOrders = await getDocs(q);
-            if (!strandedOrders.empty) {
-              const batch = writeBatch(db);
-              strandedOrders.forEach((doc) => {
-                batch.update(doc.ref, {
-                  deliveryPartnerId: null,
-                  updatedAt: serverTimestamp() as unknown as Timestamp,
+            const REASSIGNABLE_STATUSES = new Set([
+              "scheduled",
+              "preparing",
+              "packing",
+              "packed",
+              "ready_for_pickup",
+            ]);
+            const docsToUnassign = strandedOrders.docs.filter((d) =>
+              REASSIGNABLE_STATUSES.has(d.data().status),
+            );
+            if (docsToUnassign.length > 0) {
+              const CHUNK_SIZE = 400;
+              for (let i = 0; i < docsToUnassign.length; i += CHUNK_SIZE) {
+                const batch = writeBatch(db);
+                docsToUnassign.slice(i, i + CHUNK_SIZE).forEach((orderDoc) => {
+                  batch.update(orderDoc.ref, {
+                    deliveryPartnerId: null,
+                    updatedAt: serverTimestamp() as unknown as Timestamp,
+                  });
                 });
-              });
-              await batch.commit();
+                await batch.commit();
+              }
               toast(
-                `Unassigned ${strandedOrders.size} stranded orders. Please reassign them in Delivery Dashboard.`,
+                `Unassigned ${docsToUnassign.length} stranded orders. Please reassign them in Delivery Dashboard.`,
                 { icon: "⚠️" },
               );
             }

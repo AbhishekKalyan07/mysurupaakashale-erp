@@ -31,6 +31,13 @@ export const STAFF_ROLES: Role[] = [
   ROLES.ACCOUNTS,
 ];
 
+/** Non-admin staff roles assignable via routine staff create/edit forms. */
+export const NON_ADMIN_STAFF_ROLES: Role[] = [
+  ROLES.KITCHEN,
+  ROLES.DELIVERY_PARTNER,
+  ROLES.ACCOUNTS,
+];
+
 /** Human-readable labels for UI display. */
 export const ROLE_LABELS: Record<Role, string> = {
   [ROLES.ADMIN]: "Admin",

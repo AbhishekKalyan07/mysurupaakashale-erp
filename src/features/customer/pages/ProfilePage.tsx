@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import toast from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { isMysuruCityPincode } from "@/shared/services/business/operationalRouter";
 
 const profileSchema = z.object({
@@ -49,6 +50,7 @@ type AddressFormValues = z.infer<typeof addressFormSchema>;
 
 export function ProfilePage() {
   const { profile, firebaseUser } = useAuth();
+  const navigate = useNavigate();
   const { requestPermission, isRequesting, isSupported, permissionStatus } =
     usePushNotifications();
   const [searchParams] = useSearchParams();
@@ -148,11 +150,10 @@ export function ProfilePage() {
       if (isOnboarding && addresses.length === 0) {
         toast("Next, please add a delivery address below.", { icon: "📍" });
       } else if (isOnboarding) {
-        // Just reload to clear query param and bypass guard
-        window.location.href = "/dashboard";
+        navigate("/dashboard", { replace: true });
       }
     } catch (err: unknown) {
-      toast.error((err as Error).message || "Failed to update profile");
+      toast.error(extractErrorMessage(err, "Failed to update profile"));
     } finally {
       setIsSaving(false);
     }
@@ -179,11 +180,11 @@ export function ProfilePage() {
       resetAddr();
       toast.success("Address added");
 
-      if (isOnboarding) {
-        window.location.href = "/dashboard";
+      if (isOnboarding && profile?.phone && profile.phone.trim().length >= 10) {
+        navigate("/dashboard", { replace: true });
       }
     } catch (err: unknown) {
-      toast.error((err as Error).message || "Failed to add address");
+      toast.error(extractErrorMessage(err, "Failed to add address"));
     }
   };
 

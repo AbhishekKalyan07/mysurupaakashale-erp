@@ -67,7 +67,7 @@ vi.mock("firebase/firestore", () => ({
           }
         }),
       };
-      await cb(txn);
+      return await cb(txn);
     });
     txnQueue = run.catch(() => {});
     return run;
@@ -399,16 +399,16 @@ describe("Phase D.5 — addTodayAddon Business Operation & Verification Suite", 
     expect(invoice?.totalAmount).toBe(120);
   });
 
-  // 10. Existing open invoice update
-  it("adds line item to existing open invoice and increments total correctly", async () => {
+  // 10. Existing open add-on invoice update
+  it("adds line item to existing open add-on invoice and increments total correctly", async () => {
     const existingInv: Invoice = {
-      id: "inv_sub-1_2026-12-31",
+      id: "inv_addon_sub-1_2026-12-31",
       invoiceNumber: "INV-CUST-100001",
       customerId: "cust-1",
       subscriptionId: "sub-1",
       lineItems: [
         {
-          description: "REGULAR Plan (monthly)",
+          description: "Add-on: Curd (LUNCH)",
           quantity: 1,
           unitPrice: 500,
           amount: 500,
@@ -422,7 +422,7 @@ describe("Phase D.5 — addTodayAddon Business Operation & Verification Suite", 
       currency: "INR",
       status: "issued",
       billingPeriodStart: "2026-08-01",
-      billingPeriodEnd: "2026-08-31",
+      billingPeriodEnd: "2026-12-31",
       dueDate: "2026-08-01",
       paidAt: null,
       paymentId: null,
@@ -439,7 +439,7 @@ describe("Phase D.5 — addTodayAddon Business Operation & Verification Suite", 
     expect(updatedInv?.totalAmount).toBe(580);
     expect(updatedInv?.subtotal).toBe(580);
     expect(updatedInv?.lineItems.length).toBe(2);
-    expect(updatedInv?.lineItems[0].description).toBe("REGULAR Plan (monthly)");
+    expect(updatedInv?.lineItems[0].description).toBe("Add-on: Curd (LUNCH)");
     expect(updatedInv?.lineItems[1].addonId).toBe("addon_paneer");
     expect(updatedInv?.lineItems[1].amount).toBe(80);
   });
@@ -523,5 +523,173 @@ describe("Phase D.5 — addTodayAddon Business Operation & Verification Suite", 
       const double = pricingService.calculateAddonPrice(addon.id, 2);
       expect(double.total).toBe(addon.unitPrice * 2);
     }
+  });
+
+  // 15. Never collides with cycle-end invoice ID inv_${sub}_${endDate}
+  it("uses inv_addon_* instead of inv_${sub}_${endDate} so cycle-end billing is never blocked", async () => {
+    const res = await orderService.addTodayAddon("sub-1", "lunch", "addon_paneer", 1, TIME_LUNCH_BEFORE);
+    expect(res.invoiceId).toBe("inv_addon_sub-1_2026-12-31");
+    expect(res.invoiceId).not.toBe("inv_sub-1_2026-12-31");
+    expect(inMemoryInvoices.has("inv_sub-1_2026-12-31")).toBe(false);
+    expect(inMemoryInvoices.has("inv_addon_sub-1_2026-12-31")).toBe(true);
+  });
+
+  // 16. Cancelled same-day re-order uses versioned order ID cleanly
+  it("creates a versioned order ID when re-ordering an add-on cancelled earlier the same day", async () => {
+    const res1 = await orderService.addTodayAddon("sub-1", "lunch", "addon_paneer", 1, TIME_LUNCH_BEFORE);
+    expect(res1.alreadyExists).toBe(false);
+
+    // Cancel the first order
+    const firstOrder = inMemoryOrders.get(res1.orderId)!;
+    inMemoryOrders.set(res1.orderId, { ...firstOrder, status: "cancelled" });
+
+    // Re-order the same add-on on the same day with quantity 2
+    const res2 = await orderService.addTodayAddon("sub-1", "lunch", "addon_paneer", 2, TIME_LUNCH_BEFORE);
+    expect(res2.alreadyExists).toBe(false);
+    expect(res2.orderId).toBe(`${res1.orderId}_r2`);
+    expect(res2.totalAmount).toBe(80);
+    expect(inMemoryOrders.get(res2.orderId)?.status).toBe("scheduled");
+    expect(inMemoryOrders.get(res2.orderId)?.addonQuantity).toBe(2);
+
+    // Calling again while _r2 is active returns duplicate idempotently
+    const res3 = await orderService.addTodayAddon("sub-1", "lunch", "addon_paneer", 2, TIME_LUNCH_BEFORE);
+    expect(res3.alreadyExists).toBe(true);
+    expect(res3.orderId).toBe(res2.orderId);
+  });
+
+  // 17. Cache-miss falls back to addonRepository.getById without throwing
+  it("falls back to getAddonByIdAsync when add-on is absent from in-memory cache", async () => {
+    const { pricingService } = await import("@/shared/services/business/pricingService");
+    const getSyncSpy = vi.spyOn(pricingService, "getAddonById").mockReturnValueOnce(undefined);
+    const getAsyncSpy = vi.spyOn(pricingService, "getAddonByIdAsync").mockResolvedValueOnce({
+      id: "addon_custom",
+      name: "Custom Sweet",
+      price: 55,
+      unitPrice: 55,
+      applicableMealTypes: ["lunch"],
+      validMealSlots: ["lunch"],
+      isActive: true,
+    });
+
+    const res = await orderService.addTodayAddon("sub-1", "lunch", "addon_custom", 2, TIME_LUNCH_BEFORE);
+    expect(getSyncSpy).toHaveBeenCalledWith("addon_custom");
+    expect(getAsyncSpy).toHaveBeenCalledWith("addon_custom");
+    expect(res.unitPrice).toBe(55);
+    expect(res.totalAmount).toBe(110);
+  });
+
+  // 18. Fail-closed when open add-on invoice lookup fails (M1)
+  it("fails closed without creating an order when getInvoicesByCustomerId rejects", async () => {
+    const { accountsRepository } = await import("@/shared/services/firestore/accountsRepository");
+    vi.mocked(accountsRepository.getInvoicesByCustomerId).mockRejectedValueOnce(
+      new Error("Firestore unavailable"),
+    );
+
+    await expect(
+      orderService.addTodayAddon("sub-1", "lunch", "addon_paneer", 1, TIME_LUNCH_BEFORE),
+    ).rejects.toThrow("Unable to verify open add-on invoice. Please try again.");
+
+    expect(inMemoryOrders.size).toBe(0);
+    expect(inMemoryInvoices.size).toBe(0);
+  });
+
+  // 19. Allocates versioned _r2 add-on invoice when default invoice is already paid (M1)
+  it("allocates _r2 add-on invoice when default inv_addon_* invoice is already paid", async () => {
+    inMemoryInvoices.set("inv_addon_sub-1_2026-12-31", {
+      id: "inv_addon_sub-1_2026-12-31",
+      subscriptionId: "sub-1",
+      customerId: "cust-1",
+      status: "paid",
+      lineItems: [{ description: "Old add-on", amount: 40, quantity: 1, unitPrice: 40 }],
+      subtotal: 40,
+      totalAmount: 40,
+    } as any);
+
+    const res = await orderService.addTodayAddon("sub-1", "lunch", "addon_paneer", 1, TIME_LUNCH_BEFORE);
+    expect(res.invoiceId).toBe("inv_addon_sub-1_2026-12-31_r2");
+    expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31")?.status).toBe("paid");
+    expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31")?.totalAmount).toBe(40);
+    expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31_r2")?.status).toBe("issued");
+    expect(inMemoryInvoices.get("inv_addon_sub-1_2026-12-31_r2")?.totalAmount).toBe(40);
+  });
+
+  // 20. R5.4 & R5.6: Attempt-local transaction state across retries
+  it("isolates actualOrderId, actualInvoiceId, and isDuplicate per transaction attempt on retry", async () => {
+    const { runTransaction } = await import("firebase/firestore");
+    const { auditRepository } = await import("@/shared/services/firestore/auditRepository");
+
+    vi.mocked(runTransaction).mockImplementationOnce(async (_db, cb) => {
+      // Simulate Attempt 1 seeing a stale active order (which sets attempt-local isDuplicate = true)
+      // and throwing a transaction contention error before commit.
+      const attempt1Txn = {
+        get: vi.fn(async (docRef: any) => {
+          if (docRef.collectionName === "orders" || docRef.path?.startsWith("orders/")) {
+            return {
+              exists: () => true,
+              data: () => ({
+                id: docRef.id,
+                status: "scheduled",
+                invoiceId: "inv_addon_stale_attempt1",
+              }),
+            };
+          }
+          return { exists: () => false, data: () => undefined };
+        }),
+        set: vi.fn(),
+        update: vi.fn(),
+      };
+      await cb(attempt1Txn as any);
+
+      // Simulate Attempt 2 after concurrent state resolves cleanly
+      const attempt2Txn = {
+        get: vi.fn(async (docRef: any) => {
+          if (docRef.collectionName === "orders" || docRef.path?.startsWith("orders/")) {
+            const order = inMemoryOrders.get(docRef.id);
+            return {
+              exists: () => !!order,
+              data: () => (order ? { ...order } : undefined),
+            };
+          }
+          if (docRef.collectionName === "invoices" || docRef.path?.startsWith("invoices/")) {
+            const invoice = inMemoryInvoices.get(docRef.id);
+            return {
+              exists: () => !!invoice,
+              data: () => (invoice ? { ...invoice } : undefined),
+            };
+          }
+          return { exists: () => false, data: () => undefined };
+        }),
+        set: vi.fn((docRef: any, data: any) => {
+          if (docRef.collectionName === "orders" || docRef.path?.startsWith("orders/")) {
+            inMemoryOrders.set(docRef.id, { ...data, id: docRef.id });
+          } else if (docRef.collectionName === "invoices" || docRef.path?.startsWith("invoices/")) {
+            inMemoryInvoices.set(docRef.id, { ...data, id: docRef.id });
+          }
+        }),
+        update: vi.fn(),
+      };
+      return await cb(attempt2Txn as any);
+    });
+
+    const res = await orderService.addTodayAddon(
+      "sub-1",
+      "lunch",
+      "addon_paneer",
+      1,
+      TIME_LUNCH_BEFORE,
+    );
+
+    expect(res.alreadyExists).toBe(false);
+    expect(res.invoiceId).toBe("inv_addon_sub-1_2026-12-31");
+    expect(res.orderId).toBe("ord_sub-1_2026-08-01_lunch_addon_addon_paneer");
+    expect(auditRepository.logAction).toHaveBeenCalledWith(
+      "addon_ordered",
+      "cust-1",
+      "customer",
+      "Customer 1",
+      res.orderId,
+      "order",
+      expect.objectContaining({ invoiceId: res.invoiceId }),
+    );
   });
 });

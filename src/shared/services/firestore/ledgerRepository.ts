@@ -75,7 +75,7 @@ export class LedgerRepository {
     amount: number; // positive for credit, negative for debit
     reason: string;
     actorId: string;
-    actorRole: "admin" | "accounts";
+    actorRole: "admin";
     actorName?: string;
     type?: "manual_adjustment" | "refund";
     referenceId?: string;
@@ -90,6 +90,10 @@ export class LedgerRepository {
       type = "manual_adjustment",
       referenceId = null,
     } = params;
+
+    if (actorRole !== "admin") {
+      throw new Error("Unauthorized: Only admin can adjust customer credit.");
+    }
 
     if (!customerId || !customerId.trim()) {
       throw new Error("Customer ID is required");

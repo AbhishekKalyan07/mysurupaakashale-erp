@@ -430,5 +430,75 @@ describe("subscriptionService", () => {
         expect.objectContaining({ status: "active", pauseStartDate: null }),
       );
     });
+
+    it("rejects resuming a non-paused/non-active subscription (e.g., pending_payment or cancelled)", async () => {
+      await expect(
+        subscriptionService.resumeSubscription({
+          id: "sub-pending",
+          status: "pending_payment",
+        } as any),
+      ).rejects.toThrow(/Only paused subscriptions can be resumed/);
+
+      await expect(
+        subscriptionService.resumeSubscription({
+          id: "sub-cancelled",
+          status: "cancelled",
+        } as any),
+      ).rejects.toThrow(/Only paused subscriptions can be resumed/);
+    });
+
+    it("skips admin restoreOrdersForUnskipDay(..., true) on customer self-resume", async () => {
+      vi.spyOn(subscriptionRepository, "update").mockResolvedValue(undefined);
+      const restoreSpy = vi.fn();
+      (orderService as any).restoreOrdersForUnskipDay = restoreSpy;
+
+      await subscriptionService.resumeSubscription(
+        {
+          id: "sub-cust",
+          customerId: "c1",
+          status: "paused",
+          startDate: "2026-01-01",
+          endDate: "2099-12-31",
+          mealPreferences: [{ mealType: "lunch", selectedOptionId: null }],
+        } as any,
+        { isAdmin: false },
+      );
+
+      expect(subscriptionRepository.update).toHaveBeenCalledWith(
+        "sub-cust",
+        expect.objectContaining({ status: "active" }),
+      );
+      expect(restoreSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("depositAmount nullish handling", () => {
+    it("preserves explicit 0 securityDepositAmount instead of defaulting to 1000", async () => {
+      vi.spyOn(settingsRepository, "getBusinessSettings").mockResolvedValue({
+        pricing: { securityDepositAmount: 0 },
+      } as any);
+      const createSpy = vi
+        .spyOn(subscriptionRepository, "create")
+        .mockResolvedValue("sub-zero-dep");
+
+      await subscriptionService.createSubscription(
+        "c1",
+        "plan1",
+        "standard",
+        1,
+        100,
+        { lunch: 100 } as any,
+        [{ mealType: "lunch", selectedOptionId: "opt1" }],
+        "2026-08-01",
+        "addr1",
+        "monthly",
+        null,
+      );
+
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ depositAmount: 0 }),
+        expect.any(String),
+      );
+    });
   });
 });

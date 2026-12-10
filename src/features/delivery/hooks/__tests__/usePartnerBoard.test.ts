@@ -378,4 +378,47 @@ describe("usePartnerBoard complete route & notifications", () => {
 
     expect(lunchBoard.sessionStatus).toBe("picked_up");
   });
+
+  it("preserves existing deliverySession counters on out_for_delivery instead of resetting them to 0", async () => {
+    const mockSession = {
+      status: "in_progress",
+      deliverySession: {
+        startedAt: "EARLIER_TS",
+        totalAssigned: 5,
+        delivered: 2,
+        failed: 1,
+        returned: 0,
+      },
+      mealSessions: {
+        breakfast: { status: "completed", delivered: 2, failed: 1, returned: 0 },
+        lunch: { status: "picked_up" },
+      },
+    };
+    vi.mocked(useState)
+      .mockReturnValueOnce([
+        [
+          { id: "ord-1", mealType: "breakfast", status: "delivered" },
+          { id: "ord-2", mealType: "lunch", status: "picked_up" },
+        ],
+        vi.fn(),
+      ])
+      .mockReturnValueOnce([mockSession as any, vi.fn()]);
+
+    const lunchBoard = usePartnerBoard(
+      "driver-1",
+      "2026-08-01",
+      "lunch",
+      "delivery_partner",
+    );
+
+    await lunchBoard.updateMutation.mutateAsync({
+      orderId: "ord-2",
+      newStatus: "out_for_delivery",
+    });
+
+    const callPayload = dailyDeliveryUpdateMock.mock.calls[0]?.[2];
+    expect(callPayload?.deliverySession?.delivered).toBe(2);
+    expect(callPayload?.deliverySession?.failed).toBe(1);
+    expect(callPayload?.deliverySession?.startedAt).toBe("EARLIER_TS");
+  });
 });

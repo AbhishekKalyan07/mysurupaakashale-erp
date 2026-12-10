@@ -516,6 +516,25 @@ describe("productionService", () => {
           expect.any(Object),
         );
       });
+
+      it("allows reopened orders to transition to preparing (R5.11)", async () => {
+        vi.mocked(orderRepository.getById).mockResolvedValue({
+          status: "reopened",
+        } as any);
+        await ProductionService.startPreparing("o1", adminId);
+        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
+          status: "preparing",
+        });
+        expect(auditRepository.logAction).toHaveBeenCalledWith(
+          "production_preparing",
+          adminId,
+          "admin",
+          "Admin",
+          "o1",
+          "order",
+          { oldStatus: "reopened", newStatus: "preparing" },
+        );
+      });
     });
 
     describe("markReady", () => {
@@ -545,98 +564,24 @@ describe("productionService", () => {
           status: "ready_for_pickup",
         });
       });
-    });
 
-    describe("lockProduction", () => {
-      it("throws if orderId missing", async () => {
-        await expect(
-          ProductionService.lockProduction("", adminId),
-        ).rejects.toThrow("Order ID is required.");
-      });
-
-      it("throws if invalid transition", async () => {
+      it("allows reopened orders to transition to ready_for_pickup (R5.11)", async () => {
         vi.mocked(orderRepository.getById).mockResolvedValue({
-          status: "preparing",
+          status: "reopened",
         } as any);
-        await expect(
-          ProductionService.lockProduction("o1", adminId),
-        ).rejects.toThrow("Cannot transition from preparing to locked.");
-      });
-
-      it("updates status", async () => {
-        vi.mocked(orderRepository.getById).mockResolvedValue({
-          status: "ready_for_pickup",
-        } as any);
-        await ProductionService.lockProduction("o1", adminId);
+        await ProductionService.markReady("o1", adminId);
         expect(orderRepository.update).toHaveBeenCalledWith("o1", {
-          status: "locked",
-        });
-      });
-    });
-
-    describe("closeProduction", () => {
-      it("throws if orderId missing", async () => {
-        await expect(
-          ProductionService.closeProduction("", adminId),
-        ).rejects.toThrow("Order ID is required.");
-      });
-
-      it("throws if invalid transition", async () => {
-        vi.mocked(orderRepository.getById).mockResolvedValue({
           status: "ready_for_pickup",
-        } as any);
-        await expect(
-          ProductionService.closeProduction("o1", adminId),
-        ).rejects.toThrow("Cannot transition from ready_for_pickup to closed.");
-      });
-
-      it("updates status", async () => {
-        vi.mocked(orderRepository.getById).mockResolvedValue({
-          status: "locked",
-        } as any);
-        await ProductionService.closeProduction("o1", adminId);
-        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
-          status: "closed",
         });
-      });
-    });
-
-    describe("reopenProduction", () => {
-      it("throws if orderId missing", async () => {
-        await expect(
-          ProductionService.reopenProduction("", adminId),
-        ).rejects.toThrow("Order ID is required.");
-      });
-
-      it("throws if invalid transition", async () => {
-        vi.mocked(orderRepository.getById).mockResolvedValue({
-          status: "ready_for_pickup",
-        } as any);
-        await expect(
-          ProductionService.reopenProduction("o1", adminId),
-        ).rejects.toThrow(
-          "Cannot transition from ready_for_pickup to reopened.",
+        expect(auditRepository.logAction).toHaveBeenCalledWith(
+          "production_ready",
+          adminId,
+          "admin",
+          "Admin",
+          "o1",
+          "order",
+          { oldStatus: "reopened", newStatus: "ready_for_pickup" },
         );
-      });
-
-      it("updates status from closed", async () => {
-        vi.mocked(orderRepository.getById).mockResolvedValue({
-          status: "closed",
-        } as any);
-        await ProductionService.reopenProduction("o1", adminId);
-        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
-          status: "reopened",
-        });
-      });
-
-      it("updates status from locked", async () => {
-        vi.mocked(orderRepository.getById).mockResolvedValue({
-          status: "locked",
-        } as any);
-        await ProductionService.reopenProduction("o1", adminId);
-        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
-          status: "reopened",
-        });
       });
     });
   });

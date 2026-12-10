@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, runTransaction } from '@firebase/firestore';
 
+if (process.env.CI === 'true' && !process.env.FIRESTORE_EMULATOR_HOST) {
+  throw new Error('FIRESTORE_EMULATOR_HOST must be set in CI to run payroll-e2e integration tests.');
+}
 const withFirestoreEmulator = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
 
 withFirestoreEmulator('Payroll & Salary Advance Transactions', () => {

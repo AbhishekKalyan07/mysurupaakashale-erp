@@ -614,7 +614,7 @@ describe("notificationService", () => {
       );
     });
 
-    it("dispatchOperationalCancellationNotifications notifies driver, kitchen, and admins for today's orders in IST", async () => {
+    it("dispatchOperationalCancellationNotifications notifies driver, kitchen, and admins for today's orders in IST when actor is admin", async () => {
       vi.mocked(userRepository.list).mockResolvedValueOnce([
         { id: "admin-1", role: "admin", isActive: true } as any,
       ]);
@@ -622,8 +622,8 @@ describe("notificationService", () => {
       const now = new Date("2026-08-01T09:00:00+05:30");
       await notificationService.dispatchOperationalCancellationNotifications(
         [mockOrder],
-        "Customer skipped lunch",
-        { uid: "c1", role: "customer" },
+        "Admin cancelled lunch",
+        { uid: "admin-1", role: "admin" },
         now,
       );
 
@@ -649,6 +649,24 @@ describe("notificationService", () => {
           recipientId: "admin-1",
           type: "meal_cancelled",
         }),
+      );
+    });
+
+    it("dispatchOperationalCancellationNotifications skips /users admin query when actor is customer", async () => {
+      const now = new Date("2026-08-01T09:00:00+05:30");
+      await notificationService.dispatchOperationalCancellationNotifications(
+        [mockOrder],
+        "Customer skipped lunch",
+        { uid: "c1", role: "customer" },
+        now,
+      );
+
+      expect(userRepository.list).not.toHaveBeenCalled();
+      expect(notificationRepository.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: "driver-88" }),
+      );
+      expect(notificationRepository.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: "kitchen-55" }),
       );
     });
 

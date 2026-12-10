@@ -17,6 +17,10 @@ import {
   persistentLocalCache,
   memoryLocalCache,
   connectFirestoreEmulator,
+  terminate,
+  clearIndexedDbPersistence,
+  waitForPendingWrites,
+  setLogLevel,
   type Firestore,
 } from "firebase/firestore";
 import {
@@ -105,10 +109,10 @@ export function resolveAuthDomain(): string {
     }
 
     // Allow only explicitly provisioned hostnames whose OAuth redirect URIs
-    // are registered in the Firebase / Google Cloud console for this project.
+    // are registered in the Firebase / Google Cloud console for this project
+    // and listed in firebase.json CSP frame-src.
     const isRegisteredProductionHost =
       hostname === "app.mysurupaakashale.in" ||
-      hostname === "mysurupaakashale.in" ||
       (configured && hostname === configured) ||
       (projectWebAppDomain !== null && hostname === projectWebAppDomain);
 
@@ -309,35 +313,211 @@ if (typeof globalThis.window !== "undefined") {
 
 import { persistentSingleTabManager } from "firebase/firestore";
 
-export const db: Firestore = initializeFirestore(
-  firebaseApp,
+const isUsingMemoryCache =
   useEmulators ||
-    import.meta.env.MODE === "test" ||
-    typeof globalThis.window === "undefined"
-    ? {
-        // In emulator/E2E/Node mode:
-        // 1. Use in-memory cache (no IndexedDB overhead or multi-tab locking).
-        // 2. Force HTTP long-polling instead of WebChannel/WebSocket.
-        //    Playwright's headless Chromium consistently fails the WebChannel
-        //    'Listen' stream on first connect (Name/Message: undefined),
-        //    causing the Firestore subscription to never fire. Long-polling uses
-        //    plain HTTP requests which work reliably in headless environments.
-        localCache: memoryLocalCache(),
-        experimentalForceLongPolling: true,
-        ignoreUndefinedProperties: true,
-      }
-    : {
-        // Use singleTabManager instead of multipleTabManager.
-        // iOS Safari/PWAs have a severe bug where multipleTabManager freezes for 10-20s
-        // trying to acquire locks when the app is foregrounded after a day.
-        localCache: persistentLocalCache({
-          tabManager: persistentSingleTabManager({ forceOwnership: false }),
-        }),
-        ignoreUndefinedProperties: true,
-      },
-);
+  import.meta.env.MODE === "test" ||
+  typeof globalThis.window === "undefined";
 
-import { setLogLevel } from "firebase/firestore";
+const MEMORY_CACHE_FALLBACK_STORAGE_KEY = "mp_firestore_memory_fallback";
+
+function readPersistedMemoryCacheFallback(): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(MEMORY_CACHE_FALLBACK_STORAGE_KEY) === "1";
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return false;
+}
+
+function writePersistedMemoryCacheFallback(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (enabled) {
+        localStorage.setItem(MEMORY_CACHE_FALLBACK_STORAGE_KEY, "1");
+      } else {
+        localStorage.removeItem(MEMORY_CACHE_FALLBACK_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+let forceMemoryCacheFallback = readPersistedMemoryCacheFallback();
+let replacementAppSequence = 0;
+
+function createFirestoreInstance(
+  memoryOnly = false,
+  targetApp: FirebaseApp = firebaseApp,
+): Firestore {
+  return initializeFirestore(
+    targetApp,
+    isUsingMemoryCache || forceMemoryCacheFallback || memoryOnly
+      ? {
+          // In emulator/E2E/Node/fallback mode:
+          // 1. Use in-memory cache (no IndexedDB overhead or multi-tab locking).
+          // 2. Force HTTP long-polling in test/emulator/headless environments so watch
+          //    streams work reliably.
+          localCache: memoryLocalCache(),
+          ...(isUsingMemoryCache ? { experimentalForceLongPolling: true } : {}),
+          ignoreUndefinedProperties: true,
+        }
+      : {
+          // Use singleTabManager instead of multipleTabManager.
+          // iOS Safari/PWAs have a severe bug where multipleTabManager freezes for 10-20s
+          // trying to acquire locks when the app is foregrounded after a day.
+          localCache: persistentLocalCache({
+            tabManager: persistentSingleTabManager({ forceOwnership: false }),
+          }),
+          ignoreUndefinedProperties: true,
+        },
+  );
+}
+
+function createIsolatedReplacementFirestore(): Firestore {
+  replacementAppSequence += 1;
+  const replacementApp = initializeApp(
+    firebaseConfig,
+    `firestore-fallback-${replacementAppSequence}-${Date.now()}`,
+  );
+  return createFirestoreInstance(true, replacementApp);
+}
+
+export let db: Firestore = createFirestoreInstance();
+let persistenceClearInFlight: Promise<boolean> | null = null;
+const PERSISTENCE_CLEAR_TIMEOUT_MS = 3000;
+
+export function isFirestorePersistenceClearing(): boolean {
+  return persistenceClearInFlight !== null;
+}
+
+export async function waitForFirestoreReady(): Promise<void> {
+  if (persistenceClearInFlight) {
+    await persistenceClearInFlight;
+  }
+}
+
+function withPersistenceTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+): Promise<boolean> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  const timeoutPromise = new Promise<boolean>((resolve) => {
+    timerId = setTimeout(() => {
+      timedOut = true;
+      console.warn(`[firebase] ${label} timed out after ${ms}ms.`);
+      resolve(false);
+    }, ms);
+  });
+  return Promise.race([
+    promise
+      .then(() => {
+        if (timerId !== undefined) clearTimeout(timerId);
+        return !timedOut;
+      })
+      .catch((err) => {
+        if (timerId !== undefined) clearTimeout(timerId);
+        console.warn(`[firebase] ${label} failed:`, err);
+        return false;
+      }),
+    timeoutPromise,
+  ]);
+}
+
+/**
+ * Terminates the active persistent Firestore client and wipes its IndexedDB cache
+ * on sign-out or user switch so stale offline data is never exposed to a later user.
+ * Returns true ONLY if shutdown and clearIndexedDbPersistence() both completed cleanly;
+ * on failure/timeout it switches subsequent instances to memory-only cache rather than
+ * re-attaching the un-wiped persistent cache.
+ */
+export async function clearFirestorePersistence(): Promise<boolean> {
+  if (isUsingMemoryCache || typeof indexedDB === "undefined") {
+    return false;
+  }
+  if (persistenceClearInFlight) {
+    return persistenceClearInFlight;
+  }
+  persistenceClearInFlight = (async () => {
+    const targetDb = db;
+    // Best-effort flush of accepted offline writes when online before wiping local cache.
+    if (typeof navigator === "undefined" || navigator.onLine !== false) {
+      await withPersistenceTimeout(
+        waitForPendingWrites(targetDb),
+        PERSISTENCE_CLEAR_TIMEOUT_MS,
+        "waitForPendingWrites",
+      );
+    }
+
+    const terminatePromise = Promise.resolve().then(() => terminate(targetDb));
+    const terminatedOk = await withPersistenceTimeout(
+      terminatePromise,
+      PERSISTENCE_CLEAR_TIMEOUT_MS,
+      "Firestore terminate",
+    );
+
+    if (!terminatedOk) {
+      // Termination timed out: targetDb may still terminate asynchronously later.
+      // Handle late termination separately without blocking the caller's deadline,
+      // persist memory-only fallback across reloads, never re-init on the unterminated
+      // default firebaseApp, and replace db via an isolated named app (plus safe reload).
+      forceMemoryCacheFallback = true;
+      writePersistedMemoryCacheFallback(true);
+      void terminatePromise.catch((err) => {
+        console.warn("[firebase] Late Firestore termination failed:", err);
+      });
+      try {
+        db = createIsolatedReplacementFirestore();
+      } catch {
+        // Reload fallback below ensures clean memory-only boot
+      }
+      if (typeof window !== "undefined" && typeof window.location?.reload === "function") {
+        window.location.reload();
+      }
+      return false;
+    }
+
+    const clearedOk = await withPersistenceTimeout(
+      clearIndexedDbPersistence(targetDb),
+      PERSISTENCE_CLEAR_TIMEOUT_MS,
+      "clearIndexedDbPersistence",
+    );
+
+    const wipedDefaultAppStorage =
+      clearedOk && (!targetDb.app || targetDb.app === firebaseApp);
+
+    if (!clearedOk) {
+      forceMemoryCacheFallback = true;
+      writePersistedMemoryCacheFallback(true);
+      try {
+        db = createFirestoreInstance(true);
+      } catch {
+        db = createIsolatedReplacementFirestore();
+      }
+      return false;
+    }
+
+    if (wipedDefaultAppStorage) {
+      forceMemoryCacheFallback = false;
+      writePersistedMemoryCacheFallback(false);
+    }
+
+    try {
+      db = createFirestoreInstance(!wipedDefaultAppStorage);
+    } catch {
+      db = createIsolatedReplacementFirestore();
+    }
+    return wipedDefaultAppStorage;
+  })().finally(() => {
+    persistenceClearInFlight = null;
+  });
+  return persistenceClearInFlight;
+}
+
 if (useEmulators) {
   setLogLevel("debug");
 }

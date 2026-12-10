@@ -129,8 +129,9 @@ export class OrderVerificationService {
       mealType: MealType;
     }
     const expectedTargets: ExpectedMealTarget[] = [];
-    const publishedDailyMenu =
-      await dailyMenuRepository.getPublishedByDate(businessDate);
+    const publishedDailyMenu = isHoliday
+      ? null
+      : await dailyMenuRepository.getPublishedByDate(businessDate);
 
     if (!isHoliday) {
       for (const sub of eligibleSubs) {
@@ -178,9 +179,12 @@ export class OrderVerificationService {
       where("date", "==", businessDate),
     );
 
-    // Filter active (non-cancelled, non-skipped) orders
+    // Filter active (non-cancelled, non-skipped) subscription/meal orders, excluding add-on orders
     const activeOrders = actualOrders.filter(
-      (o) => o.status !== "cancelled" && o.status !== "skipped",
+      (o) =>
+        o.status !== "cancelled" &&
+        o.status !== "skipped" &&
+        !o.isAddon,
     );
 
     const actualBreakfast = activeOrders.filter(

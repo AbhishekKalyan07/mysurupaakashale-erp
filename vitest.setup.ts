@@ -73,6 +73,7 @@ vi.mock('firebase/firestore', () => ({
   collection: vi.fn(() => ({
     withConverter: vi.fn((converter) => ({ converter, type: 'collection' })),
   })),
+  collectionGroup: vi.fn(() => ({})),
   doc: vi.fn(() => ({ id: 'mock-doc-id', type: 'doc' })),
   getDoc: vi.fn(),
   getDocs: vi.fn(),
@@ -107,6 +108,7 @@ vi.mock('firebase/firestore', () => ({
     return await updateFunction(transaction);
   }),
   setLogLevel: vi.fn(),
+  waitForPendingWrites: vi.fn(() => Promise.resolve()),
   serverTimestamp: vi.fn(() => ({ seconds: 0, nanoseconds: 0 })),
   Timestamp: class Timestamp {
     seconds: number;

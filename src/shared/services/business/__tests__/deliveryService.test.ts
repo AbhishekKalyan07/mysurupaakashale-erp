@@ -273,7 +273,7 @@ describe("deliveryService", () => {
     });
 
     describe("markFailed", () => {
-      it("updates status with failure reason", async () => {
+      it("updates status with deliveryNotes", async () => {
         vi.mocked(orderRepository.getById).mockResolvedValue({
           status: "out_for_delivery",
           deliveryPartnerId: driverId,
@@ -287,7 +287,7 @@ describe("deliveryService", () => {
           "o1",
           expect.objectContaining({
             status: "failed_delivery",
-            failureReason: "Customer not available",
+            deliveryNotes: "Customer not available",
           }),
         );
       });
@@ -297,6 +297,17 @@ describe("deliveryService", () => {
       it("updates status from failed_delivery", async () => {
         vi.mocked(orderRepository.getById).mockResolvedValue({
           status: "failed_delivery",
+          deliveryPartnerId: driverId,
+        } as any);
+        await deliveryService.markReturned("o1", driverId);
+        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
+          status: "returned_delivery",
+        });
+      });
+
+      it("updates status from out_for_delivery", async () => {
+        vi.mocked(orderRepository.getById).mockResolvedValue({
+          status: "out_for_delivery",
           deliveryPartnerId: driverId,
         } as any);
         await deliveryService.markReturned("o1", driverId);

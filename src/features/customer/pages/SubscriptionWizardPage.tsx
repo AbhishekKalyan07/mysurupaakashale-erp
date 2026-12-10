@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -17,6 +17,7 @@ import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import { QuantityStepper } from "@/shared/components/ui/QuantityStepper";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import {
   ArrowRight,
   ArrowLeft,
@@ -216,6 +217,51 @@ export function SubscriptionWizardPage() {
   });
   const watchedPincode = watch("pincode");
 
+  const activeLunchOptions = (
+    plan?.mealSlots?.find((s) => s.mealType === "lunch")?.options || []
+  ).filter((o) => o.isActive !== false && o.isCustomerSelectable !== false);
+  const activeDinnerOptions = (
+    plan?.mealSlots?.find((s) => s.mealType === "dinner")?.options || []
+  ).filter((o) => o.isActive !== false && o.isCustomerSelectable !== false);
+
+  const isLunchSelectionValid =
+    !enabledMeals.lunch || activeLunchOptions.some((o) => o.id === lunchOptionId);
+  const isDinnerSelectionValid =
+    !enabledMeals.dinner || activeDinnerOptions.some((o) => o.id === dinnerOptionId);
+  const areMealSelectionsValid = isLunchSelectionValid && isDinnerSelectionValid;
+
+  const handleProceedToAddress = () => {
+    if (!isLunchSelectionValid) {
+      toast.error(
+        "Please select a valid lunch option or uncheck Lunch before continuing.",
+      );
+      return;
+    }
+    if (!isDinnerSelectionValid) {
+      toast.error(
+        "Please select a valid dinner option or uncheck Dinner before continuing.",
+      );
+      return;
+    }
+    setStep(2);
+  };
+
+  // Initialize selected options once plan is loaded (via effect, never during render)
+  useEffect(() => {
+    if (plan && !lunchOptionId && !dinnerOptionId) {
+      const lunchSlot = plan.mealSlots?.find((s) => s.mealType === "lunch");
+      const dinnerSlot = plan.mealSlots?.find((s) => s.mealType === "dinner");
+      const selectableLunchOptions = (lunchSlot?.options || []).filter(
+        (o) => o.isActive !== false && o.isCustomerSelectable !== false,
+      );
+      const selectableDinnerOptions = (dinnerSlot?.options || []).filter(
+        (o) => o.isActive !== false && o.isCustomerSelectable !== false,
+      );
+      setLunchOptionId(selectableLunchOptions[0]?.id || "");
+      setDinnerOptionId(selectableDinnerOptions[0]?.id || "");
+    }
+  }, [plan, lunchOptionId, dinnerOptionId]);
+
   if (isPlansLoading || isSettingsLoading || isSubLoading) {
     return <LoadingScreen />;
   }
@@ -232,7 +278,7 @@ export function SubscriptionWizardPage() {
         <ErrorState
           title="Active Subscription Exists"
           description="You already have an active or pending meal plan. You must cancel your current plan before switching to a new one."
-          onRetry={() => navigate("/customer/dashboard")}
+          onRetry={() => navigate("/dashboard")}
         />
       </div>
     );
@@ -263,24 +309,10 @@ export function SubscriptionWizardPage() {
       const activeDinnerOptions = (dinnerSlot?.options || []).filter(
         (o) => o.isActive !== false && o.isCustomerSelectable !== false,
       );
-      if (activeLunchOptions[0]) setLunchOptionId(activeLunchOptions[0].id);
-      if (activeDinnerOptions[0]) setDinnerOptionId(activeDinnerOptions[0].id);
+      setLunchOptionId(activeLunchOptions[0]?.id || "");
+      setDinnerOptionId(activeDinnerOptions[0]?.id || "");
     }
   };
-
-  // Initialize selected options once plan is loaded
-  if (plan && !lunchOptionId && !dinnerOptionId) {
-    const lunchSlot = plan?.mealSlots?.find((s) => s.mealType === "lunch");
-    const dinnerSlot = plan?.mealSlots?.find((s) => s.mealType === "dinner");
-    const activeLunchOptions = (lunchSlot?.options || []).filter(
-      (o) => o.isActive !== false && o.isCustomerSelectable !== false,
-    );
-    const activeDinnerOptions = (dinnerSlot?.options || []).filter(
-      (o) => o.isActive !== false && o.isCustomerSelectable !== false,
-    );
-    if (activeLunchOptions[0]) setLunchOptionId(activeLunchOptions[0].id);
-    if (activeDinnerOptions[0]) setDinnerOptionId(activeDinnerOptions[0].id);
-  }
 
   // PART 3: Do not automatically select or confirm customer address/pincode on their behalf.
   // The customer must explicitly select a saved address or add and confirm a new one.
@@ -298,10 +330,12 @@ export function SubscriptionWizardPage() {
         const allZones = await deliveryZoneRepository.list();
         try {
           resolveOperationalZoneAndKitchen({ pincode: data.pincode.trim() }, allZones);
-        } catch (routingErr: any) {
+        } catch (routingErr: unknown) {
           toast.error(
-            routingErr?.message ||
+            extractErrorMessage(
+              routingErr,
               `No zone available for your location (pincode ${data.pincode}). Please select an address in our delivery zones.`,
+            ),
           );
           return;
         }
@@ -340,10 +374,12 @@ export function SubscriptionWizardPage() {
         resolveOperationalZoneAndKitchen(currentAddress, allZones);
       }
       setStep(3);
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error(
-        err?.message ||
+        extractErrorMessage(
+          err,
           `No zone available for your location (pincode ${currentAddress.pincode}). Please select or add an address in our delivery zones.`,
+        ),
       );
     }
   };
@@ -351,6 +387,12 @@ export function SubscriptionWizardPage() {
   // Submit Draft
   const handleConfirmSubscription = async () => {
     if (!plan || !selectedAddressId) return;
+    if (!isLunchSelectionValid || !isDinnerSelectionValid) {
+      setSubmissionError(
+        "Selected lunch or dinner slot does not have a valid active option. Please update your meal selection.",
+      );
+      return;
+    }
 
     setSubmittingDraft(true);
     setSubmissionError(null);
@@ -365,13 +407,13 @@ export function SubscriptionWizardPage() {
     if (enabledMeals.lunch) {
       mealPreferences.push({
         mealType: "lunch" as const,
-        selectedOptionId: lunchOptionId,
+        selectedOptionId: lunchOptionId || null,
       });
     }
     if (enabledMeals.dinner) {
       mealPreferences.push({
         mealType: "dinner" as const,
-        selectedOptionId: dinnerOptionId,
+        selectedOptionId: dinnerOptionId || null,
       });
     }
 
@@ -388,10 +430,12 @@ export function SubscriptionWizardPage() {
         const allZones = await deliveryZoneRepository.list();
         try {
           resolveOperationalZoneAndKitchen(currentAddress, allZones);
-        } catch (routingErr: any) {
+        } catch (routingErr: unknown) {
           setSubmissionError(
-            routingErr?.message ||
+            extractErrorMessage(
+              routingErr,
               `No zone available for your location (pincode ${currentAddress.pincode}). Please select a serviceable address.`,
+            ),
           );
           setSubmittingDraft(false);
           return;
@@ -438,8 +482,10 @@ export function SubscriptionWizardPage() {
     } catch (err: unknown) {
       console.error("Error creating subscription draft:", err);
       setSubmissionError(
-        (err as Error).message ||
+        extractErrorMessage(
+          err,
           "An unexpected error occurred. Please verify your address or pincode.",
+        ),
       );
     } finally {
       setSubmittingDraft(false);
@@ -475,7 +521,7 @@ export function SubscriptionWizardPage() {
             Subscribe to {plan?.name}
           </h1>
           <p className="text-ink-500 text-xs font-sans mt-0.5">
-            Step {step} of 3
+            Step {step} of 4
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -533,7 +579,7 @@ export function SubscriptionWizardPage() {
                   type="button"
                   onClick={() => handleSelectPlan(p.id)}
                   className={`px-4 py-2 text-xs font-sans font-semibold rounded-lg border transition-all ${
-                    p.id === selectedPlanId
+                    p.id === plan?.id
                       ? "bg-emerald-600 text-stone-50 border-emerald-600"
                       : "bg-rice-100 text-ink-600 border-rice-300 hover:bg-rice-200"
                   }`}
@@ -590,10 +636,12 @@ export function SubscriptionWizardPage() {
                 </h3>
               </label>
               <div className="pl-8 space-y-3">
-                {plan?.mealSlots
-                  ?.find((s) => s.mealType === "lunch")
-                  ?.options?.filter((o) => o.isActive !== false && o.isCustomerSelectable !== false)
-                  ?.map((option) => (
+                {activeLunchOptions.length === 0 && enabledMeals.lunch && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 font-sans">
+                    No active customer-selectable lunch options are available for this plan. Uncheck Lunch or switch plans to continue.
+                  </p>
+                )}
+                {activeLunchOptions.map((option) => (
                     <label
                       key={option.id}
                       className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -641,10 +689,12 @@ export function SubscriptionWizardPage() {
                 </h3>
               </label>
               <div className="pl-8 space-y-3">
-                {plan?.mealSlots
-                  ?.find((s) => s.mealType === "dinner")
-                  ?.options?.filter((o) => o.isActive !== false && o.isCustomerSelectable !== false)
-                  ?.map((option) => (
+                {activeDinnerOptions.length === 0 && enabledMeals.dinner && (
+                  <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3 font-sans">
+                    No active customer-selectable dinner options are available for this plan. Uncheck Dinner or switch plans to continue.
+                  </p>
+                )}
+                {activeDinnerOptions.map((option) => (
                     <label
                       key={option.id}
                       className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
@@ -679,7 +729,8 @@ export function SubscriptionWizardPage() {
 
           <div className="flex justify-end pt-6 border-t border-rice-300">
             <Button
-              onClick={() => setStep(2)}
+              onClick={handleProceedToAddress}
+              disabled={!areMealSelectionsValid}
               className="flex items-center gap-2 font-sans font-semibold"
             >
               Continue to Address <ArrowRight size={16} />
@@ -1154,7 +1205,7 @@ export function SubscriptionWizardPage() {
 
                 <Button
                   onClick={handleConfirmSubscription}
-                  disabled={submittingDraft || !selectedAddressId}
+                  disabled={submittingDraft || !selectedAddressId || !areMealSelectionsValid}
                   className="w-full font-sans font-semibold uppercase tracking-wider text-xs py-3"
                 >
                   {submittingDraft ? "Creating Draft..." : "Confirm & Proceed"}

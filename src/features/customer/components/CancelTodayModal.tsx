@@ -2,6 +2,7 @@ import { useState, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X } from "lucide-react";
 import { pricingService } from "@/shared/services/business/pricingService";
 import { useRemoveTodayMeal } from "@/features/customer/hooks/useMySubscription";
@@ -12,7 +13,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
-  useFocusTrap(modalRef, true);
+  useFocusTrap(modalRef, true, { onEscape: onClose });
 
   const todayStr = getTodayIST();
   const removeTodayMeal = useRemoveTodayMeal();
@@ -28,17 +29,47 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
   const handleCancel = async () => {
     if (selectedMeals.length === 0) return;
     try {
-      for (const meal of selectedMeals) {
-        await removeTodayMeal.mutateAsync({
+      const trimmedReason = reason.trim();
+      if (skipDay && typeof skipDay.mutateAsync === "function") {
+        await skipDay.mutateAsync({
           subscriptionId: subscription.id,
-          mealType: meal as import("@/shared/types").MealType,
+          date: todayStr,
+          mealTypes: selectedMeals as ("breakfast" | "lunch" | "dinner")[],
+          reason: trimmedReason || "Customer cancelled today's meal",
         });
+      } else {
+        for (const meal of selectedMeals) {
+          await removeTodayMeal.mutateAsync({
+            subscriptionId: subscription.id,
+            mealType: meal as import("@/shared/types").MealType,
+          });
+        }
+        if (trimmedReason) {
+          try {
+            const { doc, updateDoc, serverTimestamp } = await import(
+              "firebase/firestore"
+            );
+            const { db } = await import("@/shared/lib/firebase");
+            await updateDoc(
+              doc(db, "subscriptions", subscription.id, "skips", todayStr),
+              {
+                reason: trimmedReason,
+                updatedAt: serverTimestamp(),
+              },
+            );
+          } catch (reasonErr) {
+            console.warn(
+              "[CancelTodayModal] Failed to persist cancellation reason:",
+              reasonErr,
+            );
+          }
+        }
       }
       toast.success("Meal cancellation recorded for today.");
       onClose();
     } catch (err: any) {
       console.error("Failed to cancel today:", err);
-      toast.error(err?.message || "Failed to cancel today.");
+      toast.error(extractErrorMessage(err, "Failed to cancel today."));
     }
   };
 
@@ -61,6 +92,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
             Cancel Today's Meals
           </h2>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close modal"
             className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-text-muted hover:text-primary hover:bg-primary/10 transition-colors"

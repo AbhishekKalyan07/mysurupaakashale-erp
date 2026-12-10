@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useSubmitPayment } from "../hooks/usePayments";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
@@ -47,6 +47,8 @@ export function ManualPaymentPanel({
   invoiceId,
   amount,
   purpose,
+  isSubmittingExternal = false,
+  onSubmittingChange,
   onClose,
   onSuccess,
 }: {
@@ -54,6 +56,8 @@ export function ManualPaymentPanel({
   invoiceId?: string;
   amount: number;
   purpose?: "usage" | "security_deposit";
+  isSubmittingExternal?: boolean;
+  onSubmittingChange?: (invoiceId: string, submitting: boolean) => void;
   onClose?: () => void;
   onSuccess?: () => void;
 }) {
@@ -61,6 +65,13 @@ export function ManualPaymentPanel({
   const { data: settings } = useBusinessSettings();
   const upiId = settings?.companyProfile?.upiId || DEFAULT_COMPANY_PROFILE.upiId;
   const companyName = settings?.companyProfile?.name || DEFAULT_COMPANY_PROFILE.name;
+  const bankName = settings?.companyProfile?.bankName?.trim() || "";
+  const bankAccountNumber =
+    settings?.companyProfile?.bankAccountNumber?.trim() || "";
+  const bankIfsc = settings?.companyProfile?.bankIfsc?.trim() || "";
+  const bankAccountHolder =
+    settings?.companyProfile?.bankAccountHolder?.trim() || companyName;
+  const hasBankDetails = Boolean(bankAccountNumber);
   const billingMonth = getCurrentBillingMonth();
   const billingLabel = formatBillingMonthLong(billingMonth);
 
@@ -76,6 +87,22 @@ export function ManualPaymentPanel({
   );
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setForm({
+      paymentMethod: "upi",
+      referenceNumber: "",
+      paymentDate: getTodayInTimezone(),
+    });
+    setScreenshotFile(null);
+    setScreenshotPreview(null);
+  }, [invoiceId, subscriptionId]);
+
+  useEffect(() => {
+    if (!hasBankDetails && form.paymentMethod === "bank_transfer") {
+      setForm((f) => ({ ...f, paymentMethod: "upi" }));
+    }
+  }, [hasBankDetails, form.paymentMethod]);
 
   const methodConfig: Record<
     PaymentMethod,
@@ -125,8 +152,11 @@ export function ManualPaymentPanel({
     reader.readAsDataURL(file);
   };
 
+  const isBusy = isUploading || submitPayment.isPending || isSubmittingExternal;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     if (form.paymentMethod !== "cash" && !form.referenceNumber.trim()) {
       toast.error("Please enter the transaction reference / UTR number.");
       return;
@@ -134,6 +164,9 @@ export function ManualPaymentPanel({
 
     try {
       setIsUploading(true);
+      if (invoiceId) {
+        onSubmittingChange?.(invoiceId, true);
+      }
       let screenshotUrl: string | null = null;
       if (screenshotFile) {
         const { uploadPaymentScreenshot } =
@@ -162,10 +195,11 @@ export function ManualPaymentPanel({
       console.error("[ManualPaymentPanel] Payment submission failed:", err);
     } finally {
       setIsUploading(false);
+      if (invoiceId) {
+        onSubmittingChange?.(invoiceId, false);
+      }
     }
   };
-
-  const isBusy = isUploading || submitPayment.isPending;
 
   return (
     <Card className="border-2 border-amber-400 bg-amber-50/60 p-6 mb-6">
@@ -210,8 +244,10 @@ export function ManualPaymentPanel({
         </div>
         {onClose && (
           <button
+            type="button"
             onClick={onClose}
-            className="text-ink-500 hover:text-ink-700 p-1 shrink-0"
+            aria-label="Close"
+            className="text-ink-500 hover:text-ink-700 p-2 min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0"
           >
             <XCircle size={18} />
           </button>
@@ -227,13 +263,25 @@ export function ManualPaymentPanel({
           <span className="font-semibold">UPI ID:</span>
           <span className="font-mono">{upiId}</span>
           <span className="font-semibold">Account Name:</span>
-          <span>{companyName}</span>
-          <span className="font-semibold">Bank:</span>
-          <span>State Bank of India</span>
-          <span className="font-semibold">Account No:</span>
-          <span className="font-mono">XXXX-XXXX-1234</span>
-          <span className="font-semibold">IFSC:</span>
-          <span className="font-mono">SBIN0012345</span>
+          <span>{bankAccountHolder}</span>
+          {hasBankDetails && (
+            <>
+              {bankName && (
+                <>
+                  <span className="font-semibold">Bank:</span>
+                  <span>{bankName}</span>
+                </>
+              )}
+              <span className="font-semibold">Account No:</span>
+              <span className="font-mono">{bankAccountNumber}</span>
+              {bankIfsc && (
+                <>
+                  <span className="font-semibold">IFSC:</span>
+                  <span className="font-mono">{bankIfsc}</span>
+                </>
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -243,8 +291,10 @@ export function ManualPaymentPanel({
           <label className="block text-xs font-semibold text-ink-700 mb-2 font-sans uppercase tracking-wider">
             Payment Method
           </label>
-          <div className="grid grid-cols-3 gap-2">
-            {(Object.keys(methodConfig) as PaymentMethod[]).map((method) => (
+          <div className={`grid ${hasBankDetails ? "grid-cols-3" : "grid-cols-2"} gap-2`}>
+            {(Object.keys(methodConfig) as PaymentMethod[])
+              .filter((method) => method !== "bank_transfer" || hasBankDetails)
+              .map((method) => (
               <button
                 key={method}
                 type="button"
@@ -296,6 +346,7 @@ export function ManualPaymentPanel({
                 />
                 <button
                   type="button"
+                  aria-label="Remove payment proof"
                   onClick={() => {
                     setScreenshotFile(null);
                     setScreenshotPreview(null);

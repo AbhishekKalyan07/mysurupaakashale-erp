@@ -1,6 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { mockSharedDb } = vi.hoisted(() => ({
+  mockSharedDb: { __tag: "initial-shared-db" } as any,
+}));
+
+const mockFirebaseState = vi.hoisted(() => ({
+  db: mockSharedDb,
+}));
+
+vi.mock("@/shared/lib/firebase", () => mockFirebaseState);
+
 import { BaseRepository, createConverter } from "../BaseRepository";
 import {
+  collection,
   getDoc,
   getDocs,
   setDoc,
@@ -204,6 +216,34 @@ describe("BaseRepository", () => {
         id: "snap-1",
         name: "A",
       });
+    });
+  });
+
+  describe("live db resolution (R4.26)", () => {
+    it("dynamically rebinds collectionRef when shared live db is replaced", async () => {
+      mockFirebaseState.db = mockSharedDb;
+      const liveRepo = new BaseRepository<TestModel>(
+        mockFirebaseState.db,
+        "users",
+        createConverter<TestModel>(),
+      );
+
+      vi.mocked(getDoc).mockResolvedValue({
+        exists: () => true,
+        data: () => ({ id: "u1", name: "Alice" }),
+      } as any);
+
+      await liveRepo.getById("u1");
+      expect(collection).toHaveBeenLastCalledWith(mockSharedDb, "users");
+
+      const replacementDb = { __tag: "replacement-memory-db" } as unknown as Firestore;
+      mockFirebaseState.db = replacementDb;
+
+      await liveRepo.getById("u1");
+      expect(collection).toHaveBeenLastCalledWith(replacementDb, "users");
+
+      liveRepo.subscribeToDoc("u1", vi.fn());
+      expect(collection).toHaveBeenLastCalledWith(replacementDb, "users");
     });
   });
 });

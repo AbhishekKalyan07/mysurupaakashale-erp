@@ -466,7 +466,7 @@ export class ProductionService {
     const order = await orderRepository.getById(orderId);
     if (!order) throw new Error(`Order ${orderId} not found.`);
     if (order.status === "ready_for_pickup") return; // Idempotency
-    if (order.status !== "preparing") {
+    if (order.status !== "preparing" && order.status !== "reopened") {
       throw new Error(
         `Cannot transition from ${order.status} to ready_for_pickup.`,
       );
@@ -482,89 +482,6 @@ export class ProductionService {
       orderId,
       "order",
       { oldStatus: order.status, newStatus: "ready_for_pickup" },
-    );
-  }
-
-  /**
-   * Locks production for an order.
-   */
-  static async lockProduction(orderId: string, adminId: string): Promise<void> {
-    if (!orderId) throw new Error("Order ID is required.");
-    const order = await orderRepository.getById(orderId);
-    if (!order) throw new Error(`Order ${orderId} not found.`);
-    if (order.status === "locked") return; // Idempotency
-    if (order.status !== "ready_for_pickup") {
-      throw new Error(`Cannot transition from ${order.status} to locked.`);
-    }
-
-    await orderRepository.update(orderId, { status: "locked" });
-
-    await auditRepository.logAction(
-      "production_locked",
-      adminId,
-      "admin",
-      "Admin",
-      orderId,
-      "order",
-      { oldStatus: order.status, newStatus: "locked" },
-    );
-  }
-
-  /**
-   * Closes production for an order (Day end).
-   */
-  static async closeProduction(
-    orderId: string,
-    adminId: string,
-  ): Promise<void> {
-    if (!orderId) throw new Error("Order ID is required.");
-    const order = await orderRepository.getById(orderId);
-    if (!order) throw new Error(`Order ${orderId} not found.`);
-    if (order.status === "closed") return; // Idempotency
-    if (order.status !== "locked") {
-      throw new Error(`Cannot transition from ${order.status} to closed.`);
-    }
-
-    await orderRepository.update(orderId, { status: "closed" });
-
-    await auditRepository.logAction(
-      "production_closed",
-      adminId,
-      "admin",
-      "Admin",
-      orderId,
-      "order",
-      { oldStatus: order.status, newStatus: "closed" },
-    );
-  }
-
-  /**
-   * Reopens a closed order.
-   */
-  static async reopenProduction(
-    orderId: string,
-    adminId: string,
-  ): Promise<void> {
-    if (!orderId) throw new Error("Order ID is required.");
-    const { orderRepository } = await import("../firestore/orderRepository");
-    const order = await orderRepository.getById(orderId);
-    if (!order) throw new Error(`Order ${orderId} not found.`);
-    if (order.status === "reopened") return; // Idempotency
-    if (order.status !== "closed" && order.status !== "locked") {
-      throw new Error(`Cannot transition from ${order.status} to reopened.`);
-    }
-
-    await orderRepository.update(orderId, { status: "reopened" });
-
-    const { auditRepository } = await import("../firestore/auditRepository");
-    await auditRepository.logAction(
-      "production_reopened",
-      adminId,
-      "admin",
-      "Admin",
-      orderId,
-      "order",
-      { oldStatus: order.status, newStatus: "reopened" },
     );
   }
 }

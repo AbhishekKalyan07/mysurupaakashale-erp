@@ -26,6 +26,7 @@ import { DEFAULT_PAYROLL_CONFIG } from "@/shared/types";
 import { salaryProfileRepository } from "@/shared/services/firestore/payrollRepository";
 import { sanitizeSpreadsheetValue } from "@/shared/utils/spreadsheet";
 import { attendanceRepository } from "@/shared/services/firestore/attendanceRepository";
+import { getTodayInTimezone } from "@/shared/lib/date";
 import { calculatePayroll } from "../utils/payrollCalculator";
 import {
   Banknote,
@@ -45,7 +46,7 @@ import { PaymentConfirmationModal } from "../components/PaymentConfirmationModal
 import { Link } from "react-router-dom";
 
 export function PayrollDashboardPage() {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7)); // YYYY-MM
+  const [month, setMonth] = useState(() => getTodayInTimezone().slice(0, 7)); // YYYY-MM (IST)
   const [printRecord, setPrintRecord] = useState<any>(null);
   const { data: staff, isLoading: isLoadingStaff } = useStaffUsers();
   const { data: payrolls, isLoading: isLoadingPayroll } =
@@ -80,17 +81,24 @@ export function PayrollDashboardPage() {
   const payrollList = payrolls || [];
 
   const exportCSV = () => {
+    const toCsvCell = (val: unknown) => {
+      const safe = sanitizeSpreadsheetValue(String(val ?? ""));
+      return `"${String(safe).replace(/"/g, '""')}"`;
+    };
     const headers = ["Staff ID", "Name", "Role", "Status", "Net Salary"];
     const rows = staffList.map((user) => {
       const record = payrollList.find((p) => p.staffId === user.id);
       const status =
         record?.status === "paid" ? "Paid" : record ? "Draft" : "Not Generated";
       const salary = record ? record.netSalary : 0;
-      
-      const safeName = sanitizeSpreadsheetValue(user.fullName);
-      const csvName = `"${String(safeName).replace(/"/g, '""')}"`;
-      
-      return [user.id, csvName, user.role, status, salary];
+
+      return [
+        toCsvCell(user.id),
+        toCsvCell(user.fullName),
+        toCsvCell(user.role),
+        toCsvCell(status),
+        salary,
+      ];
     });
     const csvContent =
       headers.join(",") +

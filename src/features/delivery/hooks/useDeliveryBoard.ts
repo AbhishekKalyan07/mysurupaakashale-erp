@@ -7,6 +7,7 @@ import { queryKeys } from "@/shared/lib/queryKeys";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 import toast from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { deliveryService } from "@/shared/services/business/deliveryService";
 import type { Order } from "@/shared/types";
 
@@ -64,7 +65,7 @@ export function useDeliveryBoard(date: string) {
       toast.success("Order assignment updated");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to update assignment");
+      toast.error(extractErrorMessage(err, "Failed to update assignment"));
     },
   });
 

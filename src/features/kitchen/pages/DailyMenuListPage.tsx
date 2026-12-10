@@ -15,6 +15,7 @@ import {
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { getCachedDateTimeFormatter } from "@/shared/lib/date";
 import type { DailyMenu } from "@/shared/types";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 export function DailyMenuListPage() {
   const navigate = useNavigate();
@@ -36,7 +37,7 @@ export function DailyMenuListPage() {
     return (
       <ErrorState
         title="Could not load menus"
-        description={error?.message || "Something went wrong."}
+        description={extractErrorMessage(error, "Something went wrong.")}
         onRetry={refetch}
       />
     );
@@ -185,15 +186,17 @@ function MenuCard({
         )}
         {isDraft && (
           <>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => onPublish(menu.id)}
-              disabled={isActionLoading}
-            >
-              <Globe size={14} />
-              Publish
-            </Button>
+            {role === "admin" && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => onPublish(menu.id)}
+                disabled={isActionLoading}
+              >
+                <Globe size={14} />
+                Publish
+              </Button>
+            )}
             <Button
               variant="danger"
               size="sm"
@@ -205,7 +208,7 @@ function MenuCard({
             </Button>
           </>
         )}
-        {isPublished && (
+        {isPublished && role === "admin" && (
           <Button
             variant="secondary"
             size="sm"

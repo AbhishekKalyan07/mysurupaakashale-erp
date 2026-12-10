@@ -1,13 +1,16 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X, Plus, Minus, Utensils } from "lucide-react";
 import { pricingService, type AddonItem } from "@/shared/services/business/pricingService";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/shared/lib/queryKeys";
 import { orderService } from "@/shared/services/business/orderService";
 import { useAddons } from "@/features/admin/hooks/useAdminAddons";
+import { useScrollLock } from "@/shared/hooks/useScrollLock";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { Subscription, MealType } from "@/shared/types";
 
 interface AddTodayAddonModalProps {
@@ -23,6 +26,11 @@ export function AddTodayAddonModal({
   onClose,
   onSuccess,
 }: AddTodayAddonModalProps) {
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useScrollLock(true);
+  useFocusTrap(modalRef, true, { onEscape: onClose });
+
   const queryClient = useQueryClient();
   const todayStr = getTodayIST();
 
@@ -118,7 +126,7 @@ export function AddTodayAddonModal({
       onClose();
     } catch (err: any) {
       console.error("Failed to add add-on:", err);
-      toast.error(err?.message || "Failed to add add-on.");
+      toast.error(extractErrorMessage(err, "Failed to add add-on."));
     } finally {
       setIsSubmitting(false);
     }
@@ -127,15 +135,19 @@ export function AddTodayAddonModal({
   return (
     <div
       role="dialog"
-      aria-labelledby="addon-modal-title"
-      className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-4 pb-safe"
     >
-      <div className="relative bg-background rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-7 border border-primary/20 max-h-[90dvh] overflow-y-auto">
+      <div
+        ref={modalRef}
+        className="relative bg-background rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-7 border border-primary/20 max-h-[90dvh] overflow-y-auto"
+      >
         <div className="flex items-center justify-between gap-2 mb-4">
           <div className="flex items-center gap-2">
             <Utensils className="text-gold" size={20} />
             <h2
-              id="addon-modal-title"
+              id={titleId}
               className="text-xl sm:text-2xl font-bold font-display text-primary"
             >
               Today's Add-on
@@ -208,11 +220,13 @@ export function AddTodayAddonModal({
                   {availableAddons.map((addon) => {
                     const isSelected = selectedAddonId === addon.id;
                     return (
-                      <div
+                      <button
                         key={addon.id}
+                        type="button"
+                        aria-pressed={isSelected}
                         data-testid={`addon-option-${addon.id}`}
                         onClick={() => setSelectedAddonId(addon.id)}
-                        className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                        className={`w-full text-left p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
                           isSelected
                             ? "border-gold bg-gold/10 shadow-sm ring-1 ring-gold"
                             : "border-primary/10 bg-primary/5 hover:bg-primary/10"
@@ -231,7 +245,7 @@ export function AddTodayAddonModal({
                         <span className="font-mono font-bold text-sm text-gold-dark shrink-0 ml-3">
                           ₹{addon.price}
                         </span>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -247,9 +261,10 @@ export function AddTodayAddonModal({
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
+                    aria-label="Decrease quantity"
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
                     disabled={quantity <= 1}
-                    className="w-10 h-10 rounded-xl border border-primary/20 flex items-center justify-center text-primary hover:bg-primary/10 disabled:opacity-40 transition-colors"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-primary/20 flex items-center justify-center text-primary hover:bg-primary/10 disabled:opacity-40 transition-colors"
                   >
                     <Minus size={16} />
                   </button>
@@ -261,9 +276,10 @@ export function AddTodayAddonModal({
                   </span>
                   <button
                     type="button"
+                    aria-label="Increase quantity"
                     onClick={() => setQuantity(Math.min(10, quantity + 1))}
                     disabled={quantity >= 10}
-                    className="w-10 h-10 rounded-xl border border-primary/20 flex items-center justify-center text-primary hover:bg-primary/10 disabled:opacity-40 transition-colors"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-primary/20 flex items-center justify-center text-primary hover:bg-primary/10 disabled:opacity-40 transition-colors"
                   >
                     <Plus size={16} />
                   </button>
