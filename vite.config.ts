@@ -76,6 +76,7 @@ export default defineConfig(({ mode }) => {
       injectRegister: null,
       injectManifest: {
         rollupFormat: 'iife',
+        sourcemap: false,
         // Exclude massive vendor chunks and reports/charts from precache
         // These will load dynamically when the user actually visits those routes!
         globIgnores: [
@@ -241,7 +242,7 @@ export default defineConfig(({ mode }) => {
           }
           
           if (/[\\/](leaflet|react-leaflet)[\\/]/.test(id)) return 'vendor-maps';
-          if (/[\\/](exceljs|jspdf|jspdf-autotable|fast-png|pako|fflate|iobuffer)[\\/]/.test(id)) return 'vendor-reports';
+          if (/[\\/](jspdf|jspdf-autotable|fast-png|pako|fflate|iobuffer)[\\/]/.test(id)) return 'vendor-reports';
           
           // Surgical vendor chunks
           if (/[\\/](firebase|@firebase)[\\/]/.test(id)) return 'vendor-firebase';

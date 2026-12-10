@@ -614,8 +614,8 @@ export class AutomationService {
    */
   async generateMonthlyExcel(targetMonth?: string): Promise<MonthlyExcelResult> {
     console.log("Generating Monthly Excel Export...");
-    const ExcelJS = await import("exceljs");
-    const workbook = new ExcelJS.Workbook();
+    const { SimpleWorkbook } = await import("@/shared/utils/xlsxWriter");
+    const workbook = new SimpleWorkbook();
 
     const todayStr = getTodayInTimezone("Asia/Kolkata", new Date());
     let monthStr = targetMonth;

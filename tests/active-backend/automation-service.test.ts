@@ -69,8 +69,8 @@ vi.mock('firebase/storage', () => ({
   uploadBytes: vi.fn()
 }));
 
-vi.mock('exceljs', () => {
-  class Workbook {
+vi.mock('@/shared/utils/xlsxWriter', () => {
+  class SimpleWorkbook {
     addWorksheet() {
       return {
         columns: [],
@@ -81,7 +81,7 @@ vi.mock('exceljs', () => {
       writeBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(8))
     };
   }
-  return { default: { Workbook }, Workbook };
+  return { SimpleWorkbook };
 });
 
 vi.mock('@/shared/lib/firebase', () => ({ 
