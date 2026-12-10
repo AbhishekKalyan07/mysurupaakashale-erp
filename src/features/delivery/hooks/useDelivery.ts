@@ -8,6 +8,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth";
 import { where } from "firebase/firestore";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 import toast from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import {
   notifyOrderOutForDelivery,
   notifyOrderDelivered,
@@ -125,7 +126,7 @@ export function useAssignDelivery() {
       toast.success("Orders assigned successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to assign orders");
+      toast.error(extractErrorMessage(err, "Failed to assign orders"));
     },
   });
 }
@@ -162,7 +163,7 @@ export function useReassignDelivery() {
       toast.success("Order reassigned successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to reassign order");
+      toast.error(extractErrorMessage(err, "Failed to reassign order"));
     },
   });
 }
@@ -258,7 +259,7 @@ export function useUpdateDeliveryStatus() {
       toast.success("Status updated successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to update status");
+      toast.error(extractErrorMessage(err, "Failed to update status"));
     },
   });
 }

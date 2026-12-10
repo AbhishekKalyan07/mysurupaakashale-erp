@@ -1,6 +1,7 @@
 import { useState, useRef, useId } from "react";
 import { useQueryClient, useMutation } from "@tanstack/react-query";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { XCircle } from "lucide-react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
@@ -117,8 +118,8 @@ export function EditSubscriptionModal({
       toast.success("Subscription updated successfully.");
       onClose();
     },
-    onError: (err: any) => {
-      toast.error(err.message || "Failed to update subscription.");
+    onError: (err: unknown) => {
+      toast.error(extractErrorMessage(err, "Failed to update subscription."));
     },
   });
 

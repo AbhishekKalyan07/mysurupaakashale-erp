@@ -116,7 +116,7 @@ export function mapAuthError(
   }
 
   if (context === "resetPassword" && code === "auth/user-not-found") {
-    return "No account found with this email address.";
+    return "If an account exists with this email, a password reset link has been sent.";
   }
 
   return (
@@ -381,7 +381,16 @@ export async function signOutUser(): Promise<void> {
 }
 
 export async function resetPassword(email: string): Promise<void> {
-  await sendPasswordResetEmail(auth, email);
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (error) {
+    if (
+      (error as { code?: string } | undefined)?.code === "auth/user-not-found"
+    ) {
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function authenticateWithGoogleForSignup() {

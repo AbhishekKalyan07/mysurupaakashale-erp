@@ -582,7 +582,7 @@ function SubscriptionDetailDialog({
                       <a
                         href={payment.screenshotUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="block w-full max-w-sm rounded-xl overflow-hidden shadow-sm hover:opacity-90 transition-opacity"
                       >
                         <img

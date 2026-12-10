@@ -220,7 +220,9 @@ describe("authService - mapAuthError", () => {
     );
     expect(
       mapAuthError({ code: "auth/user-not-found" }, "resetPassword"),
-    ).toBe("No account found with this email address.");
+    ).toBe(
+      "If an account exists with this email, a password reset link has been sent.",
+    );
     expect(mapAuthError({ code: "auth/user-not-found" }, "login")).toBe(
       "Incorrect email or password.",
     );
@@ -263,6 +265,21 @@ describe("authService - additional helper functions", () => {
     mockSendPasswordResetEmail.mockResolvedValue(undefined);
     await resetPassword("test@example.com");
     expect(mockSendPasswordResetEmail).toHaveBeenCalled();
+  });
+
+  it("resetPassword resolves cleanly when auth/user-not-found is thrown", async () => {
+    mockSendPasswordResetEmail.mockRejectedValueOnce({
+      code: "auth/user-not-found",
+    });
+    await expect(
+      resetPassword("missing@example.com"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("resetPassword rethrows errors other than auth/user-not-found", async () => {
+    const err = { code: "auth/invalid-email" };
+    mockSendPasswordResetEmail.mockRejectedValueOnce(err);
+    await expect(resetPassword("bad-email")).rejects.toBe(err);
   });
 
   it("authenticateWithGoogleForSignup runs popup and checks user profile", async () => {

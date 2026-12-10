@@ -11,6 +11,7 @@ import type {
 import { queryKeys } from "@/shared/lib/queryKeys";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { getAuth } from "firebase/auth";
 import type { QueryDocumentSnapshot } from "firebase/firestore";
 import {
@@ -180,7 +181,7 @@ export function useApprovePayment() {
       toast.success("Payment approved successfully.");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to approve payment.");
+      toast.error(extractErrorMessage(err, "Failed to approve payment."));
     },
   });
 }
@@ -216,7 +217,7 @@ export function useRejectPayment() {
       toast.success("Payment rejected. Customer has been notified.");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to reject payment.");
+      toast.error(extractErrorMessage(err, "Failed to reject payment."));
     },
   });
 }

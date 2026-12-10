@@ -11,6 +11,7 @@ import type { Order, OrderStatus } from "@/shared/types";
 import { getAuth } from "firebase/auth";
 import { auditRepository } from "@/shared/services/firestore/auditRepository";
 import toast from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { serverTimestamp, Timestamp } from "firebase/firestore";
 import {
   notifyOrderOutForDelivery,
@@ -268,7 +269,7 @@ export function usePartnerBoard(
       toast.success("Status updated");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to update status");
+      toast.error(extractErrorMessage(err, "Failed to update status"));
     },
   });
 
@@ -375,7 +376,7 @@ export function usePartnerBoard(
       toast.success("Route completed successfully");
     },
     onError: (err: unknown) => {
-      toast.error((err as Error).message || "Failed to complete route");
+      toast.error(extractErrorMessage(err, "Failed to complete route"));
     },
   });
 

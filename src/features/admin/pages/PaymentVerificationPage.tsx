@@ -513,7 +513,7 @@ function PaymentDetailDialog({
                       <a
                         href={payment.screenshotUrl}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="text-gold-dark hover:text-gold text-xs flex items-center gap-1 font-bold transition-colors"
                       >
                         Open Original <ExternalLink size={12} />

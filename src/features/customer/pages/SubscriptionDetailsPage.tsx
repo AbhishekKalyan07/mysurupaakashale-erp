@@ -19,6 +19,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/shared/lib/queryKeys";
 import { useBusinessSettings } from "@/features/admin/hooks/useSettings";
@@ -261,7 +262,7 @@ export function SubscriptionDetailsPage() {
       });
     } catch (err: unknown) {
       console.error("Failed to update subscription status:", err);
-      toast.error((err as Error).message || "Failed to update subscription.");
+      toast.error(extractErrorMessage(err, "Failed to update subscription."));
     } finally {
       setUpdating(false);
     }
@@ -587,9 +588,9 @@ export function SubscriptionDetailsPage() {
                                       `Successfully unskipped ${skip.date}`,
                                     );
                                   },
-                                  onError: (error: any) => {
+                                  onError: (error: unknown) => {
                                     toast.error(
-                                      `Failed to unskip: ${error.message || "Unknown error"}`,
+                                      `Failed to unskip: ${extractErrorMessage(error, "Unknown error")}`,
                                     );
                                   },
                                 },
@@ -672,9 +673,9 @@ export function SubscriptionDetailsPage() {
                         toast.success(
                           `Auto-renew ${subscription.autoRenew !== false ? "disabled" : "enabled"}`,
                         );
-                      } catch (err: any) {
+                      } catch (err: unknown) {
                         toast.error(
-                          err.message || "Failed to update auto-renew status",
+                          extractErrorMessage(err, "Failed to update auto-renew status"),
                         );
                       }
                     }}

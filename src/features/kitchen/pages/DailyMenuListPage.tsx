@@ -15,6 +15,7 @@ import {
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { getCachedDateTimeFormatter } from "@/shared/lib/date";
 import type { DailyMenu } from "@/shared/types";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 export function DailyMenuListPage() {
   const navigate = useNavigate();
@@ -36,7 +37,7 @@ export function DailyMenuListPage() {
     return (
       <ErrorState
         title="Could not load menus"
-        description={error?.message || "Something went wrong."}
+        description={extractErrorMessage(error, "Something went wrong.")}
         onRetry={refetch}
       />
     );

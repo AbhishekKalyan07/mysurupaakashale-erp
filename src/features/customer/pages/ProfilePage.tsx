@@ -13,6 +13,7 @@ import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import toast from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { isMysuruCityPincode } from "@/shared/services/business/operationalRouter";
 
 const profileSchema = z.object({
@@ -152,7 +153,7 @@ export function ProfilePage() {
         navigate("/dashboard", { replace: true });
       }
     } catch (err: unknown) {
-      toast.error((err as Error).message || "Failed to update profile");
+      toast.error(extractErrorMessage(err, "Failed to update profile"));
     } finally {
       setIsSaving(false);
     }
@@ -183,7 +184,7 @@ export function ProfilePage() {
         navigate("/dashboard", { replace: true });
       }
     } catch (err: unknown) {
-      toast.error((err as Error).message || "Failed to add address");
+      toast.error(extractErrorMessage(err, "Failed to add address"));
     }
   };
 

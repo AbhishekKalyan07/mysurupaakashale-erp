@@ -2,6 +2,7 @@ import { useState, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X } from "lucide-react";
 import { pricingService } from "@/shared/services/business/pricingService";
 import { useRemoveTodayMeal } from "@/features/customer/hooks/useMySubscription";
@@ -68,7 +69,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
       onClose();
     } catch (err: any) {
       console.error("Failed to cancel today:", err);
-      toast.error(err?.message || "Failed to cancel today.");
+      toast.error(extractErrorMessage(err, "Failed to cancel today."));
     }
   };
 

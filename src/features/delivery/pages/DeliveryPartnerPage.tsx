@@ -10,6 +10,7 @@ import { DeliveryPartnerTable } from "../components/DeliveryPartnerTable";
 import { useReferenceData } from "@/shared/hooks/useReferenceData";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import type { OrderStatus } from "@/shared/types";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 function getDefaultMealType(): string {
   const formatter = getCachedDateTimeFormatter("en-US", {
@@ -70,7 +71,7 @@ export function DeliveryPartnerPage() {
       <div className="max-w-2xl mx-auto p-4">
         <EmptyState
           title="Could not load route"
-          description={(error as Error).message}
+          description={extractErrorMessage(error, "Could not load route.")}
           icon={<AlertCircle className="text-danger" size={40} />}
         />
       </div>

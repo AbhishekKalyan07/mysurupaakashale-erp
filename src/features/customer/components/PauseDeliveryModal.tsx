@@ -5,6 +5,7 @@ import { pricingService } from "@/shared/services/business/pricingService";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X } from "lucide-react";
 
 function isSundayDateStr(dateStr: string): boolean {
@@ -57,7 +58,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
       onClose();
     } catch (err: any) {
       console.error("Failed to pause delivery:", err);
-      toast.error(err?.message || "Failed to pause delivery.");
+      toast.error(extractErrorMessage(err, "Failed to pause delivery."));
     }
   };
 

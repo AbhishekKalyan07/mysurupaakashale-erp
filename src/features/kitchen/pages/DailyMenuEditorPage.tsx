@@ -17,6 +17,7 @@ import {
   useHasOrdersForDate,
 } from "../hooks/useDailyMenu";
 import { useAuth } from "@/features/auth/hooks/useAuth";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 const mealMenuSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -107,7 +108,7 @@ export function DailyMenuEditorPage() {
     return (
       <ErrorState
         title="Could not load menu"
-        description={error?.message || "Something went wrong."}
+        description={extractErrorMessage(error, "Something went wrong.")}
         onRetry={() => navigate(basePath)}
       />
     );

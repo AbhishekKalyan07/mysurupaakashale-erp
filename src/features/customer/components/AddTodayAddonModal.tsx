@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X, Plus, Minus, Utensils } from "lucide-react";
 import { pricingService, type AddonItem } from "@/shared/services/business/pricingService";
 import { useQueryClient } from "@tanstack/react-query";
@@ -125,7 +126,7 @@ export function AddTodayAddonModal({
       onClose();
     } catch (err: any) {
       console.error("Failed to add add-on:", err);
-      toast.error(err?.message || "Failed to add add-on.");
+      toast.error(extractErrorMessage(err, "Failed to add add-on."));
     } finally {
       setIsSubmitting(false);
     }

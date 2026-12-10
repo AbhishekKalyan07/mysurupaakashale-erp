@@ -2,6 +2,7 @@ import { useState, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X, Check, UtensilsCrossed, Clock, AlertCircle } from "lucide-react";
 import { useChangeTodayMealOption } from "@/features/customer/hooks/useMySubscription";
 import { useMealPlans } from "@/features/customer/hooks/useMealPlans";
@@ -75,7 +76,7 @@ export function ChangeTodayMealModal({
       }
     } catch (err: any) {
       console.error("Failed to change today's meal option:", err);
-      toast.error(err?.message || "Failed to change meal option.");
+      toast.error(extractErrorMessage(err, "Failed to change meal option."));
     }
   };
 

@@ -17,6 +17,7 @@ import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import { QuantityStepper } from "@/shared/components/ui/QuantityStepper";
 import { toast } from "react-hot-toast";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import {
   ArrowRight,
   ArrowLeft,
@@ -329,10 +330,12 @@ export function SubscriptionWizardPage() {
         const allZones = await deliveryZoneRepository.list();
         try {
           resolveOperationalZoneAndKitchen({ pincode: data.pincode.trim() }, allZones);
-        } catch (routingErr: any) {
+        } catch (routingErr: unknown) {
           toast.error(
-            routingErr?.message ||
+            extractErrorMessage(
+              routingErr,
               `No zone available for your location (pincode ${data.pincode}). Please select an address in our delivery zones.`,
+            ),
           );
           return;
         }
@@ -371,10 +374,12 @@ export function SubscriptionWizardPage() {
         resolveOperationalZoneAndKitchen(currentAddress, allZones);
       }
       setStep(3);
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error(
-        err?.message ||
+        extractErrorMessage(
+          err,
           `No zone available for your location (pincode ${currentAddress.pincode}). Please select or add an address in our delivery zones.`,
+        ),
       );
     }
   };
@@ -425,10 +430,12 @@ export function SubscriptionWizardPage() {
         const allZones = await deliveryZoneRepository.list();
         try {
           resolveOperationalZoneAndKitchen(currentAddress, allZones);
-        } catch (routingErr: any) {
+        } catch (routingErr: unknown) {
           setSubmissionError(
-            routingErr?.message ||
+            extractErrorMessage(
+              routingErr,
               `No zone available for your location (pincode ${currentAddress.pincode}). Please select a serviceable address.`,
+            ),
           );
           setSubmittingDraft(false);
           return;
@@ -475,8 +482,10 @@ export function SubscriptionWizardPage() {
     } catch (err: unknown) {
       console.error("Error creating subscription draft:", err);
       setSubmissionError(
-        (err as Error).message ||
+        extractErrorMessage(
+          err,
           "An unexpected error occurred. Please verify your address or pincode.",
+        ),
       );
     } finally {
       setSubmittingDraft(false);

@@ -18,6 +18,7 @@ import { FeedbackModal } from "../components/FeedbackModal";
 import { useCustomerFeedback } from "../hooks/useCustomerFeedback";
 import { formatTicketId } from "@/shared/utils/displayId";
 import { parseFirestoreDate } from "@/shared/utils/dateUtils";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import type {
   FeedbackStatus,
   FeedbackCategory,
@@ -86,7 +87,7 @@ export function CustomerFeedbackPage() {
         </div>
         <ErrorState
           title="Failed to load feedback"
-          description={(error as Error).message || "An error occurred while loading your tickets."}
+          description={extractErrorMessage(error, "An error occurred while loading your tickets.")}
           onRetry={() => refetch()}
         />
       </div>
