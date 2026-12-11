@@ -430,13 +430,27 @@ export function useUpdateDeliveryPartner() {
         const { getTodayInTimezone } = await import("@/shared/lib/date");
         const today = getTodayInTimezone();
         const orders = await orderRepository.getBySubscriptionId(subscriptionId);
-        const openStatuses = ["scheduled", "preparing", "ready_for_pickup"];
+        const openStatuses = [
+          "scheduled",
+          "preparing",
+          "packing",
+          "packed",
+          "ready_for_pickup",
+        ];
         const todayOpenOrders = orders.filter(
           (o) => o.date >= today && openStatuses.includes(o.status),
         );
+        const { userRepository } = await import(
+          "@/shared/services/firestore/userRepository"
+        );
+        const partnerProfile = deliveryPartnerId
+          ? await userRepository.getById(deliveryPartnerId).catch(() => null)
+          : null;
         for (const order of todayOpenOrders) {
           await orderRepository.update(order.id, {
             deliveryPartnerId: deliveryPartnerId,
+            driverName: partnerProfile?.fullName ?? null,
+            driverPhone: partnerProfile?.phone ?? null,
           });
         }
       } catch (orderErr) {

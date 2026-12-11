@@ -1,3 +1,4 @@
+import { serverTimestamp, type Timestamp } from "firebase/firestore";
 import type { Order } from "@/shared/types";
 import { orderRepository } from "../firestore/orderRepository";
 
@@ -119,23 +120,31 @@ export class DeliveryService {
           );
         });
 
-        // Route Optimization Simulation (assigns ETAs sequentially)
-        let currentTime = new Date();
-        const mealType = sortedOrders[0]?.mealType;
-        if (mealType === "breakfast") currentTime.setHours(8, 0, 0, 0);
-        else if (mealType === "lunch") currentTime.setHours(13, 0, 0, 0);
-        else if (mealType === "dinner") currentTime.setHours(19, 0, 0, 0);
-
-        sortedOrders.forEach((order, index) => {
-          // Assign 15 mins per stop
-          const stopTime = new Date(currentTime.getTime() + index * 15 * 60000);
-          order.estimatedETA = stopTime.toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
+        // Route Optimization Simulation (assigns ETAs per order mealType without mutating inputs)
+        const mealStartHours: Record<string, number> = {
+          breakfast: 8,
+          lunch: 13,
+          dinner: 19,
+        };
+        const etaFormatter = new Intl.DateTimeFormat("en-IN", {
+          timeZone: "UTC",
+          hour: "2-digit",
+          minute: "2-digit",
         });
 
-        return { areaName, orders: sortedOrders };
+        const ordersWithEta = sortedOrders.map((order, index) => {
+          const baseHour = mealStartHours[order.mealType] ?? 13;
+          const stopMinutes = baseHour * 60 + index * 15;
+          const stopTimeUtc = new Date(
+            Date.UTC(2026, 0, 1, Math.floor(stopMinutes / 60), stopMinutes % 60),
+          );
+          return {
+            ...order,
+            estimatedETA: etaFormatter.format(stopTimeUtc),
+          };
+        });
+
+        return { areaName, orders: ordersWithEta };
       });
 
       result.push({ partnerName, areas });
@@ -156,18 +165,38 @@ export class DeliveryService {
 
     const order = await orderRepository.getById(orderId);
     if (!order) throw new Error(`Order ${orderId} not found.`);
-    if (["picked_up", "out_for_delivery", "delivered"].includes(order.status)) {
+    if (
+      [
+        "picked_up",
+        "out_for_delivery",
+        "delivered",
+        "failed_delivery",
+        "returned_delivery",
+        "cancelled",
+        "skipped",
+        "locked",
+        "closed",
+      ].includes(order.status)
+    ) {
       throw new Error(
         `Cannot reassign driver: order is already ${order.status}.`,
       );
     }
     if (order.deliveryPartnerId === driverId) return; // Idempotency
 
-    await orderRepository.update(orderId, { deliveryPartnerId: driverId });
     const { auditRepository } = await import("../firestore/auditRepository");
     const { userRepository } = await import("../firestore/userRepository");
     const { notifyDriverAssigned } =
       await import("../firestore/notificationService");
+
+    const driver = await userRepository.getById(driverId).catch(() => null);
+    const driverName = driver?.fullName || "A delivery partner";
+
+    await orderRepository.update(orderId, {
+      deliveryPartnerId: driverId,
+      ...(driver?.fullName ? { driverName: driver.fullName } : {}),
+      ...(driver?.phone ? { driverPhone: driver.phone } : {}),
+    });
 
     await auditRepository.logAction(
       "driver_assigned",
@@ -180,8 +209,6 @@ export class DeliveryService {
     );
 
     try {
-      const driver = await userRepository.getById(driverId);
-      const driverName = driver?.fullName || "A delivery partner";
       await notifyDriverAssigned(
         order.customerId,
         order.id,
@@ -228,7 +255,12 @@ export class DeliveryService {
         `Cannot transition from ${order.status} to out_for_delivery.`,
       );
 
-    await orderRepository.update(orderId, { status: "out_for_delivery" });
+    await orderRepository.update(orderId, {
+      status: "out_for_delivery",
+      ...(order.outForDeliveryAt
+        ? {}
+        : { outForDeliveryAt: serverTimestamp() as unknown as Timestamp }),
+    });
   }
 
   /**
@@ -246,7 +278,12 @@ export class DeliveryService {
     if (order.status !== "out_for_delivery")
       throw new Error(`Cannot transition from ${order.status} to delivered.`);
 
-    await orderRepository.update(orderId, { status: "delivered" });
+    await orderRepository.update(orderId, {
+      status: "delivered",
+      ...(order.deliveredAt
+        ? {}
+        : { deliveredAt: serverTimestamp() as unknown as Timestamp }),
+    });
   }
 
   /**

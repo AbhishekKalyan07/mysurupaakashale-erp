@@ -15,22 +15,28 @@ export function useDeliveryBoard(date: string) {
   const queryClient = useQueryClient();
   const { firebaseUser, role, profile } = useAuth();
 
-  // Reuse the exact same query key as Kitchen Production Board to share a single source of truth and avoid extra reads.
-  const queryKey = useMemo(() => queryKeys.kitchen.dayOrders(date), [date]);
+  const effectiveKitchenId =
+    role === "admin"
+      ? undefined
+      : (profile as { kitchenId?: string } | null)?.kitchenId;
+  const queryKey = useMemo(
+    () => ["delivery", "dayOrders", date, effectiveKitchenId ?? "all"] as const,
+    [date, effectiveKitchenId],
+  );
 
   useEffect(() => {
     if (!date) return;
     const unsub = orderRepository.subscribeToDayOrders(
       date,
-      undefined,
+      effectiveKitchenId,
       (data: Order[]) => queryClient.setQueryData(queryKey, data),
     );
     return () => unsub();
-  }, [date, queryClient, queryKey]);
+  }, [date, effectiveKitchenId, queryClient, queryKey]);
 
   const { data: allOrders = [], isLoading } = useQuery({
     queryKey,
-    queryFn: () => orderRepository.getByDate(date),
+    queryFn: () => orderRepository.getByDate(date, effectiveKitchenId),
     enabled: !!date,
     staleTime: Infinity,
   });
@@ -62,6 +68,8 @@ export function useDeliveryBoard(date: string) {
       }
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey });
+      queryClient.invalidateQueries({ queryKey: queryKeys.kitchen.dayOrders(date) });
       toast.success("Order assignment updated");
     },
     onError: (err: unknown) => {

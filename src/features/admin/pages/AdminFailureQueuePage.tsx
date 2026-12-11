@@ -324,13 +324,19 @@ export function AdminFailureQueuePage() {
                       <>
                         <button
                           id={`btn-retry-${incident.id}`}
-                          disabled={retryMutation.isPending}
+                          disabled={
+                            retryMutation.isPending &&
+                            retryMutation.variables === incident.id
+                          }
                           onClick={() => retryMutation.mutate(incident.id)}
                           className="px-3 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors flex items-center gap-1.5 shadow-sm"
                         >
                           <RefreshCw
                             className={`w-3.5 h-3.5 ${
-                              retryMutation.isPending ? "animate-spin" : ""
+                              retryMutation.isPending &&
+                              retryMutation.variables === incident.id
+                                ? "animate-spin"
+                                : ""
                             }`}
                           />
                           Retry
@@ -338,7 +344,10 @@ export function AdminFailureQueuePage() {
 
                         <button
                           id={`btn-resolve-${incident.id}`}
-                          disabled={resolveMutation.isPending}
+                          disabled={
+                            resolveMutation.isPending &&
+                            resolveMutation.variables?.id === incident.id
+                          }
                           onClick={() =>
                             resolveMutation.mutate({ id: incident.id })
                           }
@@ -350,7 +359,10 @@ export function AdminFailureQueuePage() {
 
                         <button
                           id={`btn-ignore-${incident.id}`}
-                          disabled={ignoreMutation.isPending}
+                          disabled={
+                            ignoreMutation.isPending &&
+                            ignoreMutation.variables === incident.id
+                          }
                           onClick={() => ignoreMutation.mutate(incident.id)}
                           className="px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/60 rounded-lg transition-colors"
                         >

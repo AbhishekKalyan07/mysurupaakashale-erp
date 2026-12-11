@@ -218,7 +218,8 @@ export function PackingList({ areaGroups }: Props) {
                       )}
                     </div>
 
-                    {/* Plan Breakdown */}
+                    {/* Plan Breakdown (unfiltered area totals) */}
+                    {mealFilter === "all" && !notesOnly && (
                     <div className="space-y-3">
                       <h4 className="text-[10px] font-bold text-ink-500 uppercase tracking-wider mb-1">
                         By Plan
@@ -246,6 +247,7 @@ export function PackingList({ areaGroups }: Props) {
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
 
                   {/* Customer Packing List */}

@@ -76,7 +76,7 @@ export function DailyMenuListPage() {
           </p>
         </div>
         <Button
-          onClick={() => navigate(`/${role}/menus/new`)}
+          onClick={() => navigate(`/${role ?? "kitchen"}/menus/new`)}
           className="shrink-0"
         >
           <Plus size={16} />
@@ -136,10 +136,11 @@ function MenuCard({
       <div className="p-4 border-b border-rice-200 bg-rice-25 flex items-center justify-between">
         <h3 className="font-display font-bold text-ink-900 text-lg">
           {getCachedDateTimeFormatter("en-IN", {
+            timeZone: "Asia/Kolkata",
             weekday: "short",
             month: "short",
             day: "numeric",
-          }).format(new Date(menu.date))}
+          }).format(new Date(`${menu.date}T00:00:00+05:30`))}
         </h3>
         <Badge
           variant={isPublished ? "success" : isDraft ? "warning" : "default"}

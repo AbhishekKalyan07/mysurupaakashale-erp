@@ -301,7 +301,10 @@ export function CustomerTodayMealsTab({ customer }: CustomerTodayMealsTabProps) 
             const isScheduled = !!order && order.status !== "cancelled" && order.status !== "skipped";
             const isCancelled = !!order && (order.status === "cancelled" || order.status === "skipped");
             const isCutoffPassed = !modifiableMeals.includes(mealType);
-            const isKitchenLocked = order && lockedKitchenStatuses.includes(order.kitchenStatus || "");
+            const isKitchenLocked =
+              order &&
+              (lockedKitchenStatuses.includes(order.kitchenStatus || "") ||
+                lockedKitchenStatuses.includes(order.status || ""));
             const isDeliveryLocked = order && lockedOperationalStatuses.includes(order.status);
             const isLocked = isKitchenLocked || isDeliveryLocked;
 
@@ -354,7 +357,7 @@ export function CustomerTodayMealsTab({ customer }: CustomerTodayMealsTabProps) 
                     </div>
 
                     <div className="flex items-center justify-between text-xs text-text-muted pt-1">
-                      <span>Rate: <strong className="font-mono text-text">₹{order?.price || mealPrice}</strong></span>
+                      <span>Rate: <strong className="font-mono text-text">₹{order?.price ?? mealPrice}</strong></span>
                       {order && <StatusChip status={order.status} size="sm" />}
                     </div>
 

@@ -119,6 +119,9 @@ export function AddTodayAddonModal({
       toast.success(`${selectedAddon.name} added to today's ${selectedMeal}!`);
       // Refresh UI queries
       queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["todaysOrders"] });
+      queryClient.invalidateQueries({ queryKey: ["orderHistory"] });
+      queryClient.invalidateQueries({ queryKey: ["orderHistoryPaginated"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.accounts.base });
       queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions.all });
 

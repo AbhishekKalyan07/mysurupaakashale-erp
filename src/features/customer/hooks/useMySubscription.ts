@@ -136,6 +136,9 @@ export function useSkipDay() {
         queryKey: ["orderHistory", firebaseUser?.uid],
       });
       await queryClient.invalidateQueries({
+        queryKey: ["orderHistoryPaginated", firebaseUser?.uid],
+      });
+      await queryClient.invalidateQueries({
         queryKey: ["todaysOrders"],
       });
       await queryClient.invalidateQueries({
@@ -166,6 +169,9 @@ export function useRemoveTodayMeal() {
       });
       await queryClient.invalidateQueries({
         queryKey: ["orderHistory", firebaseUser?.uid],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["orderHistoryPaginated", firebaseUser?.uid],
       });
       await queryClient.invalidateQueries({
         queryKey: ["todaysOrders"],
@@ -204,6 +210,9 @@ export function useChangeTodayMealOption() {
       });
       await queryClient.invalidateQueries({
         queryKey: ["orderHistory", firebaseUser?.uid],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["orderHistoryPaginated", firebaseUser?.uid],
       });
       await queryClient.invalidateQueries({
         queryKey: ["todaysOrders"],
@@ -294,6 +303,15 @@ export function useUnskipDay() {
       });
       await queryClient.invalidateQueries({
         queryKey: ["orderHistory", firebaseUser?.uid],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["orderHistoryPaginated", firebaseUser?.uid],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["todaysOrders"],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["orders"],
       });
       await queryClient.invalidateQueries({
         queryKey: ["subscriptionStats"],

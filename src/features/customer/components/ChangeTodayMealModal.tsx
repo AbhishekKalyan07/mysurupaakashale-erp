@@ -27,7 +27,7 @@ export function ChangeTodayMealModal({
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
-  useFocusTrap(modalRef, true);
+  useFocusTrap(modalRef, true, { onEscape: onClose });
 
   const todayStr = getTodayIST();
   const changeMutation = useChangeTodayMealOption();
@@ -38,17 +38,33 @@ export function ChangeTodayMealModal({
     (plans || []).find((p: MealPlan) => p.id === subscription.planId);
 
   const mealType = order.mealType;
-  const isBreakfast = mealType === "breakfast";
+  const lockedStatuses = [
+    "preparing",
+    "packing",
+    "packed",
+    "ready_for_pickup",
+    "picked_up",
+    "out_for_delivery",
+    "delivered",
+    "cancelled",
+    "skipped",
+    "failed_delivery",
+    "returned_delivery",
+  ];
+  const isOrderLocked =
+    lockedStatuses.includes(order.status) ||
+    lockedStatuses.includes(order.kitchenStatus || "");
 
   // Check cutoff
   const eligibleMeals = getModifiableMeals(todayStr, [mealType]);
-  const isCutoffPassed = eligibleMeals.length === 0;
+  const isCutoffPassed = eligibleMeals.length === 0 || isOrderLocked;
 
   // Find slot options
   const slot = (plan?.mealSlots || []).find((s) => s.mealType === mealType);
   const options: MealOption[] = (slot?.options || []).filter(
     (o) => o.isActive !== false && o.isCustomerSelectable !== false,
   );
+  const isBreakfast = options.length === 0;
 
   const currentOptionId = order.selectedOptionId;
   const [selectedOptionId, setSelectedOptionId] = useState<string>("");

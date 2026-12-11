@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Package, Loader2, Search, X, RefreshCw, Copy, MapPin, SlidersHorizontal } from "lucide-react";
+import { Package, Loader2, Search, X, RefreshCw, Copy, MapPin } from "lucide-react";
 import { HeroBanner as PageHeader } from "@/shared/components/ui/HeroBanner";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
@@ -158,10 +158,10 @@ function AdminOrderDetailDialog({
     }
     setIsCancelling(true);
     try {
-      const { orderService } = await import(
-        "@/shared/services/business/orderService"
+      const { adminCallCenterService } = await import(
+        "@/features/admin/services/adminCallCenterService"
       );
-      const result = await orderService.removeTodayMeal(
+      const result = await adminCallCenterService.adminRemoveTodayMeal(
         order.subscriptionId,
         order.mealType,
       );
@@ -253,12 +253,36 @@ function AdminOrderDetailDialog({
                 Phone: {customer?.phone || order.customerPhone}
               </div>
             )}
-            {(customer?.address || order.address) && (
-              <div className="text-text-muted flex items-start gap-1 mt-1">
-                <MapPin size={12} className="shrink-0 mt-0.5 text-secondary" />
-                <span>{customer?.address || order.address}</span>
-              </div>
-            )}
+            {(() => {
+              const addrObj =
+                customer?.addresses?.find(
+                  (a: any) => a.id === order.deliveryAddressId,
+                ) ||
+                customer?.addresses?.find((a: any) => a.isDefault) ||
+                customer?.addresses?.[0];
+              const addrText =
+                order.address ||
+                customer?.address ||
+                (addrObj
+                  ? [
+                      addrObj.flatNo,
+                      addrObj.building,
+                      addrObj.street,
+                      addrObj.landmark,
+                      addrObj.area,
+                      addrObj.city,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")
+                  : null);
+              if (!addrText) return null;
+              return (
+                <div className="text-text-muted flex items-start gap-1 mt-1">
+                  <MapPin size={12} className="shrink-0 mt-0.5 text-secondary" />
+                  <span>{addrText}</span>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Meal & Delivery Details */}
@@ -447,6 +471,9 @@ export function AdminOrdersPage() {
       selectedDate,
       undefined,
       (ordersData: Order[]) => queryClient.setQueryData(queryKey, ordersData),
+      (subErr) => {
+        console.error("[AdminOrdersPage] Day orders subscription error:", subErr);
+      },
     );
     return () => unsubscribe();
   }, [selectedDate, queryClient, queryKey]);
@@ -562,7 +589,7 @@ export function AdminOrdersPage() {
           !cName.includes(q) &&
           !displayId.includes(q) &&
           !oDisplayId.includes(q) &&
-          !o.id.includes(q)
+          !o.id.toLowerCase().includes(q)
         )
           return false;
       }
@@ -649,15 +676,6 @@ export function AdminOrdersPage() {
             </button>
           )}
         </div>
-        <Button
-          variant="secondary"
-          size="md"
-          className="h-11 px-4 flex items-center gap-2 rounded-[14px]"
-          onClick={() => {}}
-        >
-          <SlidersHorizontal size={16} />
-          <span>Filters</span>
-        </Button>
       </div>
 
       {/* Permanent Meal Type Filter */}
@@ -815,7 +833,10 @@ export function AdminOrdersPage() {
 
       {selectedDetailOrder && (
         <AdminOrderDetailDialog
-          order={selectedDetailOrder}
+          order={
+            orders.find((o) => o.id === selectedDetailOrder.id) ||
+            selectedDetailOrder
+          }
           customer={customerMap.get(selectedDetailOrder.customerId)}
           partnerName={
             selectedDetailOrder.deliveryPartnerId
@@ -830,6 +851,13 @@ export function AdminOrdersPage() {
           onClose={() => setSelectedDetailOrder(null)}
           onRefresh={() => {
             queryClient.invalidateQueries({ queryKey });
+            queryClient.invalidateQueries({ queryKey: ["customer-today-orders"] });
+            queryClient.invalidateQueries({ queryKey: ["invoices"] });
+            queryClient.invalidateQueries({ queryKey: ["payments"] });
+            queryClient.invalidateQueries({ queryKey: ["accounts"] });
+            queryClient.invalidateQueries({ queryKey: ["orderHistory"] });
+            queryClient.invalidateQueries({ queryKey: ["orderHistoryPaginated"] });
+            queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
           }}
         />
       )}

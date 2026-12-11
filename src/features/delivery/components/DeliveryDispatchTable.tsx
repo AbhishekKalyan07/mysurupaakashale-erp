@@ -41,7 +41,8 @@ export function DeliveryDispatchTable({
             </div>
             <div>
               <h3 className="font-display font-bold text-sm text-text">
-                {partnerGroup.partnerName === "Unassigned"
+                {partnerGroup.partnerName === "Unassigned Partner" ||
+                partnerGroup.partnerName === "Unassigned"
                   ? "⚠ Unassigned Orders"
                   : partnerGroup.partnerName}
               </h3>
@@ -107,6 +108,7 @@ export function DeliveryDispatchTable({
                         })(),
                     }}
                     partnerName={
+                      partnerGroup.partnerName !== "Unassigned Partner" &&
                       partnerGroup.partnerName !== "Unassigned"
                         ? partnerGroup.partnerName
                         : null
@@ -130,6 +132,10 @@ export function DeliveryDispatchTable({
                             "picked_up",
                             "out_for_delivery",
                             "delivered",
+                            "failed_delivery",
+                            "returned_delivery",
+                            "cancelled",
+                            "skipped",
                           ].includes(order.status)}
                         >
                           <option value="">Unassign</option>

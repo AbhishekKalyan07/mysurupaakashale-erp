@@ -288,7 +288,7 @@ export function SubscriptionDetailsPage() {
 
   const estimatedMonthly =
     calculateDailyPrice(subscription) * (subscription.quantity || 1) * 30;
-  const securityDeposit = settings?.pricing.securityDepositAmount || 1000;
+  const securityDeposit = settings?.pricing.securityDepositAmount ?? 1000;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
@@ -707,7 +707,7 @@ export function SubscriptionDetailsPage() {
           {/* Actions */}
           {subscription.status !== "pending_payment" && (
             <Card className="p-6 border-rice-300">
-              <h3 className="text-ink-900 font-bold font-sans text-sm uppercase tracking-wider mb-4 text-ink-500">
+              <h3 className="font-bold font-sans text-sm uppercase tracking-wider mb-4 text-ink-500">
                 Actions
               </h3>
               <div className="space-y-3">

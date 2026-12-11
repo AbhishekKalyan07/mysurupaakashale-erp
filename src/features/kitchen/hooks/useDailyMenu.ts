@@ -83,15 +83,18 @@ export function useCreateDailyMenu() {
   });
 }
 
-export function useHasOrdersForDate(date: string | null | undefined) {
+export function useHasOrdersForDate(
+  date: string | null | undefined,
+  kitchenId?: string | null,
+) {
   return useQuery({
-    queryKey: ["orders", "hasOrdersForDate", date],
+    queryKey: ["orders", "hasOrdersForDate", date, kitchenId ?? "all"],
     queryFn: async () => {
       if (!date) return false;
       const { orderRepository } = await import(
         "@/shared/services/firestore/orderRepository"
       );
-      return orderRepository.hasOrdersForDate(date);
+      return orderRepository.hasOrdersForDate(date, kitchenId);
     },
     enabled: !!date,
   });
@@ -114,12 +117,15 @@ export function useUpdateDailyMenu() {
         throw new Error("Menu not found");
       }
 
-      // If menu is published, ensure no orders have already been generated for this date
+      // If menu is published, ensure no orders have already been generated for this date (in this kitchen)
       if (targetMenu.status === "published") {
         const { orderRepository } = await import(
           "@/shared/services/firestore/orderRepository"
         );
-        const hasOrders = await orderRepository.hasOrdersForDate(targetMenu.date);
+        const hasOrders = await orderRepository.hasOrdersForDate(
+          targetMenu.date,
+          targetMenu.kitchenId,
+        );
         if (hasOrders) {
           throw new Error(
             `Cannot modify menu: Orders have already been generated for ${targetMenu.date}. Existing order snapshots must be preserved.`,
@@ -215,9 +221,15 @@ export function usePublishDailyMenu() {
         throw new Error("Menu not found");
       }
 
-      // Archive any currently published menu for the same date to maintain single published menu invariant
+      // Archive any currently published menu for the same date & kitchen to maintain single published menu invariant
       const existingPublished = await dailyMenuRepository.getPublishedByDate(targetMenu.date);
-      if (existingPublished && existingPublished.id !== menuId) {
+      if (
+        existingPublished &&
+        existingPublished.id !== menuId &&
+        (!targetMenu.kitchenId ||
+          !existingPublished.kitchenId ||
+          existingPublished.kitchenId === targetMenu.kitchenId)
+      ) {
         await dailyMenuRepository.update(existingPublished.id, {
           status: "archived",
           updatedAt: Timestamp.now(),

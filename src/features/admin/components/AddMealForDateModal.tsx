@@ -1,5 +1,5 @@
-import { useState, useMemo } from "react";
-import { format, addDays } from "date-fns";
+import { useState, useMemo, useEffect } from "react";
+import { format } from "date-fns";
 import { X, CalendarPlus, AlertTriangle, Clock } from "lucide-react";
 import { useAdminAddMealForDate } from "@/features/admin/hooks/useAdminCallCenter";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
@@ -29,9 +29,29 @@ export function AddMealForDateModal({
   useScrollLock(isOpen);
   const addMealMutation = useAdminAddMealForDate();
   const todayIST = getTodayIST();
+  const tomorrowDateObj = useMemo(() => {
+    const [y, m, d] = todayIST.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + 1));
+  }, [todayIST]);
+  const tomorrowIST = tomorrowDateObj.toISOString().split("T")[0];
+  const todayLabel = useMemo(() => {
+    const [y, m, d] = todayIST.split("-").map(Number);
+    return format(new Date(y, m - 1, d), "MMM dd");
+  }, [todayIST]);
+  const tomorrowLabel = useMemo(() => {
+    const [y, m, d] = tomorrowIST.split("-").map(Number);
+    return format(new Date(y, m - 1, d), "MMM dd");
+  }, [tomorrowIST]);
 
   const [date, setDate] = useState<string>(todayIST);
   const [mealType, setMealType] = useState<MealType>("lunch");
+
+  useEffect(() => {
+    if (isOpen) {
+      setDate(todayIST);
+      setMealType("lunch");
+    }
+  }, [isOpen, customer.id, todayIST]);
 
   // Cutoff checks for today
   const isToday = date === todayIST;
@@ -115,18 +135,18 @@ export function AddMealForDateModal({
                     : "bg-surface-1 text-text border-border hover:border-primary/40"
                 }`}
               >
-                Today ({format(new Date(), "MMM dd")})
+                Today ({todayLabel})
               </button>
               <button
                 type="button"
-                onClick={() => setDate(format(addDays(new Date(), 1), "yyyy-MM-dd"))}
+                onClick={() => setDate(tomorrowIST)}
                 className={`flex-1 py-2 px-3 text-xs font-semibold rounded-xl border transition-all ${
-                  date === format(addDays(new Date(), 1), "yyyy-MM-dd")
+                  date === tomorrowIST
                     ? "bg-primary text-white border-primary shadow-xs"
                     : "bg-surface-1 text-text border-border hover:border-primary/40"
                 }`}
               >
-                Tomorrow ({format(addDays(new Date(), 1), "MMM dd")})
+                Tomorrow ({tomorrowLabel})
               </button>
             </div>
             <input

@@ -35,8 +35,8 @@ export function DeliveryPartnerTable({
   if (orders.length === 0) {
     return (
       <EmptyState
-        title="No deliveries today"
-        description="You don't have any orders assigned to you yet."
+        title="No deliveries in this shift"
+        description="You don't have any orders assigned for the selected shift."
         icon={<CheckCircle2 size={40} className="text-success" />}
       />
     );
@@ -65,7 +65,7 @@ export function DeliveryPartnerTable({
           order.address ||
           (addr
             ? [addr.line1, addr.line2, addr.city].filter(Boolean).join(", ")
-            : order.deliveryAddressId || undefined);
+            : undefined);
         const addressCoords =
           order.addressCoords ||
           (addr && addr.lat && addr.lng

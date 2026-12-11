@@ -73,6 +73,10 @@ import { useScrollLock } from "@/shared/hooks/useScrollLock";
 function formatDate(value: any): string {
   if (!value) return "—";
   try {
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const [y, m, d] = value.split("-").map(Number);
+      return format(new Date(y, m - 1, d), "MMM dd, yyyy");
+    }
     const d = value.toDate ? value.toDate() : new Date(value);
     return format(d, "MMM dd, yyyy");
   } catch {

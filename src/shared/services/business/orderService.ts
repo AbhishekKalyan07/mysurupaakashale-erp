@@ -548,8 +548,21 @@ class OrderService {
 
             if (existingOrder) {
               if (isCustomerSkipped) {
-                // If customer skipped, ensure existing order reflects cancellation
-                if (existingOrder.status !== "cancelled") {
+                // If customer skipped, ensure existing order reflects cancellation unless already protected in kitchen/delivery
+                const isProtected =
+                  [
+                    "preparing",
+                    "packing",
+                    "packed",
+                    "ready_for_pickup",
+                    "picked_up",
+                    "out_for_delivery",
+                    "delivered",
+                  ].includes(existingOrder.status) ||
+                  ["preparing", "packing", "packed", "ready_for_pickup"].includes(
+                    existingOrder.kitchenStatus || "",
+                  );
+                if (existingOrder.status !== "cancelled" && !isProtected) {
                   ordersCancelled++;
                   ordersToCreate.push({
                     ...existingOrder,
@@ -615,6 +628,7 @@ class OrderService {
                 mealPlans,
                 workloadMap,
                 publishedDailyMenu,
+                true,
               );
               order.status = "cancelled";
               // kitchenStatus is not applicable for cancelled orders
@@ -743,7 +757,8 @@ class OrderService {
             ref,
             stripUndefined({
               ...order,
-              createdAt: serverTimestamp() as unknown as Timestamp,
+              createdAt:
+                order.createdAt || (serverTimestamp() as unknown as Timestamp),
               updatedAt: serverTimestamp() as unknown as Timestamp,
             }),
             { merge: true },
@@ -1154,6 +1169,7 @@ class OrderService {
       id: orderId,
       displayId: customer.displayId || `ORD-${orderId.slice(-6).toUpperCase()}`,
       source: "one_time",
+      isAddon: true,
       customerId: customer.id,
       subscriptionId: subscription?.id || null,
       planTier: planTier || null,
@@ -1377,16 +1393,29 @@ class OrderService {
       ? pricingService.calculateAddonPrice(addonId, quantity)
       : { unitPrice: addon.price, total: addon.price * quantity };
 
-    // Resolve operational zone and kitchen
+    // Resolve operational zone and kitchen (falling back to customer profile zoneId)
     let resolvedZoneId = subscription.zoneId || null;
+    if (!resolvedZoneId) {
+      const cust = await userRepository
+        .getById(subscription.customerId)
+        .catch(() => null);
+      resolvedZoneId = (cust as { zoneId?: string } | null)?.zoneId || null;
+    }
     let resolvedKitchenId: string | null = null;
     try {
       const allZones = await deliveryZoneRepository.list();
-      const zone = allZones.find((z) => z.id === subscription.zoneId);
+      const zone = allZones.find(
+        (z) => z.id === resolvedZoneId && z.isActive !== false,
+      );
       if (zone) {
         resolvedKitchenId = zone.kitchenId || null;
       }
-    } catch { }
+    } catch (zoneErr) {
+      console.warn(
+        "[orderService] Failed to resolve zone/kitchen in addTodayAddon:",
+        zoneErr,
+      );
+    }
 
     // Base deterministic add-on order ID for idempotency (versioned on cancelled re-order)
     const baseAddonOrderId = `ord_${subscription.id}_${today}_${mealType}_addon_${addonId}`;
@@ -2603,8 +2632,8 @@ class OrderService {
       const updatePayload: any = isSelfCustomer
         ? {
           deliveryPartnerId: partnerId ?? null,
-          zoneId,
-          kitchenId,
+          ...(zoneId ? { zoneId } : {}),
+          ...(kitchenId ? { kitchenId } : {}),
           address: addressStr ?? null,
           addressCoords,
           ...(partnerClearedByCustomer
@@ -2614,8 +2643,8 @@ class OrderService {
         }
         : {
           deliveryPartnerId: partnerId ?? null,
-          zoneId,
-          kitchenId,
+          ...(zoneId ? { zoneId } : {}),
+          ...(kitchenId ? { kitchenId } : {}),
           driverName: driver?.fullName ?? null,
           driverPhone: driver?.phone ?? null,
           zoneName: zoneName ?? null,
@@ -3039,9 +3068,11 @@ class OrderService {
       );
     }
 
-    const lockedStatuses = ["packing", "packed", "ready_for_pickup"];
-    const kitchenLockedOrders = existingOrders.filter((o) =>
-      lockedStatuses.includes(o.kitchenStatus || ""),
+    const lockedStatuses = ["preparing", "packing", "packed", "ready_for_pickup"];
+    const kitchenLockedOrders = existingOrders.filter(
+      (o) =>
+        lockedStatuses.includes(o.kitchenStatus || "") ||
+        lockedStatuses.includes(o.status || ""),
     );
 
     if (kitchenLockedOrders.length > 0) {
@@ -3078,6 +3109,10 @@ class OrderService {
       const ref = doc(db, "orders", order.id!);
       batch.update(ref, {
         status: "scheduled",
+        kitchenStatus: "scheduled",
+        cancellationAmount: null,
+        cancellationReason: null,
+        cancelledAt: null,
         updatedAt: serverTimestamp() as unknown as Timestamp,
       });
     });
@@ -3307,6 +3342,7 @@ class OrderService {
     mealPlans: MealPlan[],
     workloadMap: Map<string, number>,
     publishedMenu?: DailyMenu | null,
+    skipPartnerAssignment = false,
   ): Partial<Order> {
     const customer = customerMap.get(sub.customerId);
     if (!customer) {
@@ -3373,7 +3409,7 @@ class OrderService {
     }
 
     let partnerId: string | null = null;
-    if (zoneId) {
+    if (zoneId && !skipPartnerAssignment) {
       const eligiblePartners = activePartners.filter(
         (p) =>
           p.isAvailable &&

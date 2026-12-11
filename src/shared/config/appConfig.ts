@@ -1,3 +1,13 @@
+import type { MealType } from "@/shared/types";
+
+export const MEAL_TYPES: readonly MealType[] = [
+  "breakfast",
+  "lunch",
+  "dinner",
+] as const;
+
+export const MAX_ADDON_QUANTITY = 10;
+
 export const APP_CONFIG = {
   timezone: "Asia/Kolkata",
   currency: {
@@ -19,5 +29,19 @@ export const APP_CONFIG = {
   pagination: {
     defaultPageSize: 50,
     maxPageSize: 100,
+  },
+  orders: {
+    mealTypes: MEAL_TYPES,
+    maxAddonQuantity: MAX_ADDON_QUANTITY,
+    shiftCutoffHours: {
+      breakfastEnd: 11,
+      lunchEnd: 16,
+    },
+    etaStartHours: {
+      breakfast: 8,
+      lunch: 13,
+      dinner: 19,
+    },
+    etaMinutesPerStop: 15,
   },
 } as const;

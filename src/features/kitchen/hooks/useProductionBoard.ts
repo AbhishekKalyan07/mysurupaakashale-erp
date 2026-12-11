@@ -133,6 +133,15 @@ export function useProductionBoard() {
   ): Promise<void> => {
     const order = orders.find((o) => o.id === orderId);
     if (!order) return;
+    if (
+      ["cancelled", "skipped", "delivered", "returned_delivery", "closed"].includes(
+        order.status,
+      )
+    ) {
+      const { default: toast } = await import("react-hot-toast");
+      toast.error(`Cannot advance order in status "${order.status}".`);
+      return;
+    }
 
     setAdvancingOrders((prev) => new Set(prev).add(orderId));
     try {
@@ -185,6 +194,11 @@ export function useProductionBoard() {
           );
         }
       }
+    } catch (err) {
+      const { default: toast } = await import("react-hot-toast");
+      const { extractErrorMessage } = await import("@/shared/utils/errorHandler");
+      toast.error(extractErrorMessage(err, "Failed to update order status."));
+      throw err;
     } finally {
       setAdvancingOrders((prev) => {
         const next = new Set(prev);
