@@ -17,6 +17,7 @@ import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import { PremiumBadge as Badge } from "@/shared/components/ui/PremiumBadge";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
+import { PremiumModal } from "@/shared/components/ui/PremiumModal";
 import { subscriptionRepository } from "@/shared/services/firestore/subscriptionRepository";
 import { toast } from "react-hot-toast";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
@@ -79,6 +80,12 @@ export function SubscriptionDetailsPage() {
   const [showSkipDayModal, setShowSkipDayModal] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    variant?: "primary" | "danger";
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
 
   const skipDay = useSkipDay();
   const unskipDay = useUnskipDay();
@@ -144,12 +151,17 @@ export function SubscriptionDetailsPage() {
 
   const handleLifecycleAction = async (
     action: "resume" | "cancel" | "renew",
+    skipConfirm = false,
   ) => {
-    if (
-      action === "cancel" &&
-      !confirm("Are you sure you want to cancel this subscription?")
-    )
+    if (action === "cancel" && !skipConfirm) {
+      setConfirmAction({
+        title: "Cancel Subscription",
+        message: "Are you sure you want to cancel this subscription?",
+        variant: "danger",
+        onConfirm: () => handleLifecycleAction("cancel", true),
+      });
       return;
+    }
 
     setUpdating(true);
     try {
@@ -569,33 +581,34 @@ export function SubscriptionDetailsPage() {
                               skip.mealTypes.length
                                 ? "this day"
                                 : validMealsToUnskip.join(" and ");
-                            if (
-                              window.confirm(
-                                `Are you sure you want to undo the skip for ${mealText} on ${skip.date}?`,
-                              )
-                            ) {
-                              unskipDay.mutate(
-                                {
-                                  subscriptionId: subscription.id,
-                                  date: skip.date,
-                                  mealTypes: validMealsToUnskip as (
-                                    "breakfast" | "lunch" | "dinner"
-                                  )[],
-                                },
-                                {
-                                  onSuccess: () => {
-                                    toast.success(
-                                      `Successfully unskipped ${skip.date}`,
-                                    );
+                            setConfirmAction({
+                              title: "Undo Skip",
+                              message: `Are you sure you want to undo the skip for ${mealText} on ${skip.date}?`,
+                              variant: "primary",
+                              onConfirm: () => {
+                                unskipDay.mutate(
+                                  {
+                                    subscriptionId: subscription.id,
+                                    date: skip.date,
+                                    mealTypes: validMealsToUnskip as (
+                                      "breakfast" | "lunch" | "dinner"
+                                    )[],
                                   },
-                                  onError: (error: unknown) => {
-                                    toast.error(
-                                      `Failed to unskip: ${extractErrorMessage(error, "Unknown error")}`,
-                                    );
+                                  {
+                                    onSuccess: () => {
+                                      toast.success(
+                                        `Successfully unskipped ${skip.date}`,
+                                      );
+                                    },
+                                    onError: (error: unknown) => {
+                                      toast.error(
+                                        `Failed to unskip: ${extractErrorMessage(error, "Unknown error")}`,
+                                      );
+                                    },
                                   },
-                                },
-                              );
-                            }
+                                );
+                              },
+                            });
                           }}
                         >
                           Undo Skip
@@ -653,31 +666,36 @@ export function SubscriptionDetailsPage() {
               <div className="border-t border-rice-300 pt-3 mt-3 flex items-center gap-3">
                 <div className="flex items-center justify-center min-w-[44px] min-h-[44px]">
                   <button
-                    onClick={async () => {
-                      if (
-                        !confirm(
-                          `Are you sure you want to ${subscription.autoRenew !== false ? "disable" : "enable"} auto-renew?`,
-                        )
-                      )
-                        return;
-                      try {
-                        await subscriptionRepository.update(subscription.id, {
-                          autoRenew:
-                            subscription.autoRenew === false ? true : false,
-                        });
-                        queryClient.invalidateQueries({
-                          queryKey: queryKeys.subscriptions.active(
-                            subscription.customerId,
-                          ),
-                        });
-                        toast.success(
-                          `Auto-renew ${subscription.autoRenew !== false ? "disabled" : "enabled"}`,
-                        );
-                      } catch (err: unknown) {
-                        toast.error(
-                          extractErrorMessage(err, "Failed to update auto-renew status"),
-                        );
-                      }
+                    onClick={() => {
+                      const nextAutoRenew = subscription.autoRenew === false;
+                      setConfirmAction({
+                        title: `${nextAutoRenew ? "Enable" : "Disable"} Auto-Renew`,
+                        message: `Are you sure you want to ${nextAutoRenew ? "enable" : "disable"} auto-renew?`,
+                        variant: "primary",
+                        onConfirm: async () => {
+                          try {
+                            await subscriptionRepository.update(
+                              subscription.id,
+                              { autoRenew: nextAutoRenew },
+                            );
+                            queryClient.invalidateQueries({
+                              queryKey: queryKeys.subscriptions.active(
+                                subscription.customerId,
+                              ),
+                            });
+                            toast.success(
+                              `Auto-renew ${nextAutoRenew ? "enabled" : "disabled"}`,
+                            );
+                          } catch (err: unknown) {
+                            toast.error(
+                              extractErrorMessage(
+                                err,
+                                "Failed to update auto-renew status",
+                              ),
+                            );
+                          }
+                        },
+                      });
                     }}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${subscription.autoRenew !== false ? "bg-emerald-600" : "bg-rice-300"}`}
                     role="switch"
@@ -844,6 +862,34 @@ export function SubscriptionDetailsPage() {
           onClose={() => setShowEditModal(false)}
         />
       )}
+
+      <PremiumModal
+        isOpen={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction?.title || "Confirm Action"}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-700">{confirmAction?.message}</p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => setConfirmAction(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={confirmAction?.variant || "primary"}
+              onClick={async () => {
+                const fn = confirmAction?.onConfirm;
+                setConfirmAction(null);
+                if (fn) await fn();
+              }}
+            >
+              Confirm
+            </Button>
+          </div>
+        </div>
+      </PremiumModal>
     </div>
   );
 }
