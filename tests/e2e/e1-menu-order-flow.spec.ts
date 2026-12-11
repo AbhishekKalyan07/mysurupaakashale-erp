@@ -90,7 +90,6 @@ test.describe('PHASE E1 — Owner Daily Menu -> Order Integration Flow', () => {
     await dateInput.fill(FUTURE_DATE);
 
     // Filter to Lunch meal type
-    await adminPage.click('button:has-text("Filters")');
     await adminPage.click('button:has-text("Lunch")');
 
     // 9. Verify generated order contains the published menu content
@@ -127,7 +126,6 @@ test.describe('PHASE E1 — Owner Daily Menu -> Order Integration Flow', () => {
     await adminPage.waitForSelector('h1:has-text("Orders")', { timeout: 20000 });
     await adminPage.locator('input[type="date"]').first().fill(FUTURE_DATE);
 
-    await adminPage.click('button:has-text("Filters")');
     await adminPage.click('button:has-text("Lunch")');
 
     const detailsBtnAgain = adminPage.locator('button:has-text("Details")').first();
