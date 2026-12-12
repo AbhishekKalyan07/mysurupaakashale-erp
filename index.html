@@ -21,15 +21,23 @@
     <meta name="apple-mobile-web-app-title" content="Paakashale" />
 
     <!-- Early PWA Install Prompt Capture: ensures beforeinstallprompt is never lost on fast loads -->
-    <script src="/pwa-install-prompt.js"></script>
+    <script src="/pwa-install-prompt.js" defer></script>
 
     <!-- Fonts: Inter (UI/body) and Outfit (display) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="google-fonts-css"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
 
     <title>Mysuru Paakashale — Subscription Kitchen</title>
   </head>
