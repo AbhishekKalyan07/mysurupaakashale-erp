@@ -51,13 +51,13 @@ test.describe('PHASE E1 — Owner Daily Menu -> Order Integration Flow', () => {
     await expect(adminPage).toHaveURL(/\/admin\/menus$/, { timeout: 15000 });
 
     // 6. Publish the future menu
-    adminPage.once('dialog', async (dialog) => {
-      await dialog.accept();
-    });
-
     const publishBtn = adminPage.locator('button:has-text("Publish")').first();
     await expect(publishBtn).toBeVisible({ timeout: 10000 });
     await publishBtn.click();
+
+    const confirmPublishBtn = adminPage.locator('[role="dialog"] button:has-text("Confirm")');
+    await expect(confirmPublishBtn).toBeVisible({ timeout: 10000 });
+    await confirmPublishBtn.click();
 
     // Verify status changes to published (Archive button and published badge appear)
     await expect(adminPage.locator('button:has-text("Archive")').first()).toBeVisible({ timeout: 10000 });
