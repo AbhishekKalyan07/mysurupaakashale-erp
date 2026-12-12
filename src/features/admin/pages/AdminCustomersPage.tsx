@@ -37,7 +37,7 @@ import {
   useAssignDeliveryPartner,
   useAssignCustomerZone,
 } from "@/features/admin/hooks/useAdmin";
-import { useCustomerOrderHistory } from "@/features/customer/hooks/useMySubscription";
+import { useCustomerOrderHistoryPaginated } from "@/features/customer/hooks/useMySubscription";
 import { useDeliveryZones } from "@/features/admin/hooks/useDeliveryZones";
 import {
   usePauseSubscription,
@@ -73,6 +73,10 @@ import { useScrollLock } from "@/shared/hooks/useScrollLock";
 function formatDate(value: any): string {
   if (!value) return "—";
   try {
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      const [y, m, d] = value.split("-").map(Number);
+      return format(new Date(y, m - 1, d), "MMM dd, yyyy");
+    }
     const d = value.toDate ? value.toDate() : new Date(value);
     return format(d, "MMM dd, yyyy");
   } catch {
@@ -90,10 +94,13 @@ function CustomerOrderHistoryTab({
 }) {
   const customerId = customer.id;
   const {
-    data: orders,
+    data,
     isLoading,
     error,
-  } = useCustomerOrderHistory(customerId);
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useCustomerOrderHistoryPaginated(customerId);
 
   const [isAddMealModalOpen, setIsAddMealModalOpen] = useState(false);
   const todayIST = getTodayIST();
@@ -111,7 +118,7 @@ function CustomerOrderHistoryTab({
       </div>
     );
 
-  const allOrders = orders || [];
+  const allOrders = data?.pages.flatMap((p) => p.orders) || [];
   const upcomingOrders = allOrders.filter((o) => o.date > todayIST);
   const todayOrders = allOrders.filter((o) => o.date === todayIST);
   const pastOrders = allOrders.filter((o) => o.date < todayIST);
@@ -295,6 +302,18 @@ function CustomerOrderHistoryTab({
           <History size={14} /> Past Orders History ({pastOrders.length})
         </h3>
         {renderOrderList(pastOrders, "No past order history available.")}
+        {hasNextPage && (
+          <div className="pt-2 flex justify-center">
+            <Button
+              variant="secondary"
+              size="sm"
+              isLoading={isFetchingNextPage}
+              onClick={() => fetchNextPage()}
+            >
+              Load More Orders
+            </Button>
+          </div>
+        )}
       </div>
 
       {isAddMealModalOpen && (

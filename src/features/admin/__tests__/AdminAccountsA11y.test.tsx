@@ -55,7 +55,7 @@ describe("Phase 7B — Accessibility & Focus Trapping Hardening", () => {
       expect(c).toContain('aria-modal="true"');
       expect(c).toContain("aria-labelledby={titleId}");
       expect(c).toContain("useScrollLock(true)");
-      expect(c).toContain("useFocusTrap(modalRef, true)");
+      expect(c).toContain("useFocusTrap(modalRef, true, { onEscape: onClose })");
       expect(c).toContain("pb-safe");
     });
 

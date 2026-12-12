@@ -173,8 +173,6 @@ describe("Scenario 2 & 3 — Auto-Renew UI & Persisted State Verification", () =
   });
 
   it("customer disabling auto-renew calls subscriptionRepository.update with autoRenew = false", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-
     mockUseMySubscription.mockReturnValue({
       data: {
         id: "sub-toggle",
@@ -206,7 +204,19 @@ describe("Scenario 2 & 3 — Auto-Renew UI & Persisted State Verification", () =
       switchBtn.click();
     });
 
-    expect(confirmSpy).toHaveBeenCalledWith("Are you sure you want to disable auto-renew?");
+    expect(container!.textContent).toContain(
+      "Are you sure you want to disable auto-renew?",
+    );
+
+    const confirmBtn = Array.from(container!.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Confirm",
+    ) as HTMLButtonElement;
+    expect(confirmBtn).toBeDefined();
+
+    await act(async () => {
+      confirmBtn.click();
+    });
+
     expect(subscriptionRepository.update).toHaveBeenCalledWith("sub-toggle", {
       autoRenew: false,
     });

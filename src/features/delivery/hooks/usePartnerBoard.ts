@@ -137,6 +137,19 @@ export function usePartnerBoard(
         }
 
         const currentData = orderSnap.data();
+        if (
+          currentData.deliveryPartnerId &&
+          currentData.deliveryPartnerId !== partnerId
+        ) {
+          throw new Error("Order is not assigned to you.");
+        }
+        if (
+          ["cancelled", "skipped", "delivered", "returned_delivery", "closed"].includes(
+            currentData.status,
+          )
+        ) {
+          throw new Error(`Order cannot be updated from status "${currentData.status}".`);
+        }
 
         const payload: any = {
           status: newStatus,
@@ -302,7 +315,11 @@ export function usePartnerBoard(
           ),
         );
 
-      if (!isAllTerminal && activeRouteOrders.length > 0) {
+      if (activeRouteOrders.length === 0) {
+        throw new Error("No active orders found for this shift.");
+      }
+
+      if (!isAllTerminal) {
         throw new Error(
           "Not all orders are complete. Please finish all deliveries before completing the route.",
         );

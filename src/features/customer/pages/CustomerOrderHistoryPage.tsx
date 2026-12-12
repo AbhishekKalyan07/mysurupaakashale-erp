@@ -110,7 +110,11 @@ export function CustomerOrderHistoryPage() {
           </div>
           <div className="bg-danger/10 rounded-xl p-2.5 sm:p-4 border border-danger/20 text-center">
             <div className="text-xl sm:text-2xl font-bold font-mono text-danger">
-              {orders.filter((o) => o.status === "cancelled").length}
+              {
+                orders.filter(
+                  (o) => o.status === "cancelled" || o.status === "skipped",
+                ).length
+              }
             </div>
             <div className="text-[10px] sm:text-xs font-semibold text-danger/80 uppercase tracking-tight sm:tracking-wider mt-1 truncate">
               Cancelled
@@ -153,7 +157,11 @@ export function CustomerOrderHistoryPage() {
                       const isTerminal = [
                         "delivered",
                         "failed_delivery",
+                        "returned_delivery",
                         "cancelled",
+                        "skipped",
+                        "locked",
+                        "closed",
                       ].includes(order.status);
 
                       return (
@@ -210,7 +218,7 @@ export function CustomerOrderHistoryPage() {
                               order.status === "failed_delivery" && (
                                 <div className="bg-danger/10 p-2 rounded-lg mt-2 text-danger text-xs font-medium">
                                   Failed:{" "}
-                                  {order.deliveryResult.reasonCode.replace(
+                                  {order.deliveryResult.reasonCode.replaceAll(
                                     "_",
                                     " ",
                                   )}

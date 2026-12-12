@@ -915,8 +915,10 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
           }
           return { exists: () => false } as any;
         }),
-        set: vi.fn((_ref: any, data: any) => {
-          finalPayload = data;
+        set: vi.fn((ref: any, data: any) => {
+          if (ref?.collectionName === "invoices") {
+            finalPayload = data;
+          }
         }),
         update: vi.fn(),
       };
@@ -930,8 +932,10 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
           }
           return { exists: () => false } as any;
         }),
-        set: vi.fn((_ref: any, data: any) => {
-          finalPayload = data;
+        set: vi.fn((ref: any, data: any) => {
+          if (ref?.collectionName === "invoices") {
+            finalPayload = data;
+          }
         }),
         update: vi.fn(),
       };
@@ -1267,4 +1271,244 @@ describe("billingService.processDailyBilling - Pricing Matrix Snapshot", () => {
     getAllSpy.mockRestore();
   });
 });
+
+describe("billingService hardening regressions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses live subscription snapshot inside runTransaction instead of stale pre-transaction autoRenew", async () => {
+    const { runTransaction, getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([]);
+    vi.mocked(orderRepository.getCustomerOrdersInRange).mockResolvedValue([]);
+
+    let updatedSubPayload: any = null;
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb) => {
+      const txn = {
+        get: vi.fn(async (ref: any) => {
+          if (ref?.collectionName === "subscriptions") {
+            return {
+              exists: () => true,
+              id: "sub-live-1",
+              data: () => ({
+                id: "sub-live-1",
+                customerId: "cust-1",
+                planTier: "regular",
+                billingCycle: "monthly",
+                status: "active",
+                autoRenew: false, // flipped concurrently after initial read
+                startDate: "2026-08-01",
+                endDate: "2026-08-31",
+                quantity: 1,
+              }),
+            } as any;
+          }
+          return { exists: () => false } as any;
+        }),
+        set: vi.fn(),
+        update: vi.fn((ref: any, data: any) => {
+          if (ref?.collectionName === "subscriptions") {
+            updatedSubPayload = data;
+          }
+        }),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
+
+    const staleSub = {
+      id: "sub-live-1",
+      customerId: "cust-1",
+      planTier: "regular",
+      billingCycle: "monthly",
+      status: "active",
+      autoRenew: true, // stale
+      startDate: "2026-08-01",
+      endDate: "2026-08-31",
+      quantity: 1,
+    } as any;
+
+    await billingService.processSubscriptionEnd(staleSub, "2026-09-01", "expired");
+    expect(updatedSubPayload?.status).toBe("expired");
+  });
+
+  it("creates a versioned _v2 replacement invoice when the base cycle invoice is voided", async () => {
+    const { runTransaction, getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockImplementation(async (ref: any) => {
+      if (ref?.id === "inv_sub-void-1_2026-08-31") {
+        return {
+          exists: () => true,
+          data: () => ({ id: ref.id, status: "void" }),
+        } as any;
+      }
+      return { exists: () => false } as any;
+    });
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([]);
+    vi.mocked(orderRepository.getCustomerOrdersInRange).mockResolvedValue([]);
+
+    let createdInvoiceId: string | null = null;
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb) => {
+      const txn = {
+        get: vi.fn().mockResolvedValue({ exists: () => false }),
+        set: vi.fn((ref: any, data: any) => {
+          if (ref?.collectionName === "invoices") {
+            createdInvoiceId = data.id;
+          }
+        }),
+        update: vi.fn(),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
+
+    const sub = {
+      id: "sub-void-1",
+      customerId: "cust-1",
+      planTier: "regular",
+      billingCycle: "monthly",
+      status: "active",
+      autoRenew: false,
+      startDate: "2026-08-01",
+      endDate: "2026-08-31",
+      quantity: 1,
+    } as any;
+
+    await billingService.processSubscriptionEnd(sub, "2026-09-01", "expired");
+    expect(createdInvoiceId).toBe("inv_sub-void-1_2026-08-31_v2");
+  });
+
+  it("preserves paise precision without IEEE-754 floating-point drift", async () => {
+    const { runTransaction, getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([
+      {
+        id: "ord-fp-1",
+        subscriptionId: "sub-fp-1",
+        customerId: "cust-1",
+        status: "delivered",
+        date: "2026-08-10",
+        mealType: "lunch",
+        isAddon: true,
+        price: 0.1,
+      } as any,
+      {
+        id: "ord-fp-2",
+        subscriptionId: "sub-fp-1",
+        customerId: "cust-1",
+        status: "delivered",
+        date: "2026-08-10",
+        mealType: "dinner",
+        isAddon: true,
+        price: 0.2,
+      } as any,
+    ]);
+
+    let createdInvoice: any = null;
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb) => {
+      const txn = {
+        get: vi.fn().mockResolvedValue({ exists: () => false }),
+        set: vi.fn((ref: any, data: any) => {
+          if (ref?.collectionName === "invoices") {
+            createdInvoice = data;
+          }
+        }),
+        update: vi.fn(),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
+
+    const sub = {
+      id: "sub-fp-1",
+      customerId: "cust-1",
+      planTier: "regular",
+      billingCycle: "monthly",
+      status: "active",
+      autoRenew: false,
+      startDate: "2026-08-01",
+      endDate: "2026-08-31",
+      quantity: 1,
+    } as any;
+
+    await billingService.processSubscriptionEnd(sub, "2026-09-01", "expired");
+    expect(createdInvoice.totalAmount).toBe(0.3);
+    expect(createdInvoice.subtotal).toBe(0.3);
+  });
+
+  it("skips configured holidays alongside Sundays during weekly renewal", async () => {
+    const { runTransaction, getDoc } = await import("firebase/firestore");
+    vi.mocked(getDoc).mockResolvedValue({ exists: () => false } as any);
+    vi.mocked(orderRepository.getBySubscriptionId).mockResolvedValue([]);
+    vi.mocked(orderRepository.getCustomerOrdersInRange).mockResolvedValue([]);
+
+    let updatedSub: any = null;
+    vi.mocked(runTransaction).mockImplementation(async (_db, cb) => {
+      const txn = {
+        get: vi.fn().mockResolvedValue({ exists: () => false }),
+        set: vi.fn(),
+        update: vi.fn((ref: any, data: any) => {
+          if (ref?.collectionName === "subscriptions") {
+            updatedSub = data;
+          }
+        }),
+      };
+      await cb(txn as any);
+      return txn as any;
+    });
+
+    // 2026-09-05 is Saturday. 2026-09-06 is Sunday (skipped). 2026-09-07 is Monday (holiday -> skipped).
+    // So nextStart should be Tuesday 2026-09-08, and 7 delivery days later (skipping Sun 2026-09-13) is 2026-09-15.
+    const sub = {
+      id: "sub-wk-hol",
+      customerId: "cust-1",
+      planTier: "regular",
+      billingCycle: "weekly",
+      status: "active",
+      autoRenew: true,
+      startDate: "2026-08-29",
+      endDate: "2026-09-05",
+      quantity: 1,
+    } as any;
+
+    await billingService.processSubscriptionEnd(
+      sub,
+      "2026-09-06",
+      "expired",
+      new Set(["2026-09-07"]),
+    );
+    expect(updatedSub.startDate).toBe("2026-09-08");
+    expect(updatedSub.endDate).toBe("2026-09-15");
+  });
+
+  it("skips reconciliation when subscriptionRepository.getById returns null instead of fabricating a subscription", async () => {
+    const { accountsRepository } = await import(
+      "@/shared/services/firestore/accountsRepository"
+    );
+    const getAllSpy = vi
+      .spyOn(accountsRepository, "getAllInvoices")
+      .mockResolvedValue([
+        {
+          id: "inv_missing_sub_1",
+          customerId: "cust-1",
+          subscriptionId: "sub-missing",
+          status: "issued",
+          totalAmount: 500,
+          subtotal: 500,
+          billingPeriodStart: "2026-10-01",
+          billingPeriodEnd: "2026-10-31",
+          lineItems: [],
+        } as any,
+      ]);
+
+    (subscriptionRepository as any).getById = vi.fn().mockResolvedValue(null);
+
+    const res = await billingService.reconcileCancelledOrdersForIssuedInvoices();
+    expect(res.invoicesChecked).toBe(1);
+    expect(res.invoicesAdjusted).toBe(0);
+    expect(res.totalDeducted).toBe(0);
+    getAllSpy.mockRestore();
+  });
+});
+
 

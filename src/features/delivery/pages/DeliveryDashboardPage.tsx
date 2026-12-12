@@ -10,8 +10,6 @@ import { DeliverySummaryCards } from "../components/DeliverySummaryCards";
 import { DeliveryFilters } from "../components/DeliveryFilters";
 import { DeliveryDispatchTable } from "../components/DeliveryDispatchTable";
 import { deliveryService } from "@/shared/services/business/deliveryService";
-import { MapPin } from "lucide-react";
-import { PremiumCard } from "@/shared/components/ui/PremiumCard";
 
 export function DeliveryDashboardPage() {
   const today = getTodayInTimezone();
@@ -41,7 +39,7 @@ export function DeliveryDashboardPage() {
 
   // Fetch Customers (only those in today's orders)
   const customerIds = useMemo(
-    () => Array.from(new Set(allOrders.map((o) => o.customerId))),
+    () => Array.from(new Set(allOrders.map((o) => o.customerId))).sort(),
     [allOrders],
   );
 
@@ -52,6 +50,7 @@ export function DeliveryDashboardPage() {
       const results = await userRepository.getByIds(customerIds);
       return results as import("@/shared/types").CustomerProfile[];
     },
+    enabled: customerIds.length > 0,
     staleTime: 1000 * 60 * 5,
   });
 
@@ -79,10 +78,15 @@ export function DeliveryDashboardPage() {
     [zones],
   );
 
+  const activeOrders = useMemo(
+    () => allOrders.filter((o) => !["cancelled", "skipped"].includes(o.status)),
+    [allOrders],
+  );
+
   const shiftOrders = useMemo(() => {
-    if (mealFilter === "all") return allOrders;
-    return allOrders.filter((o) => o.mealType === mealFilter);
-  }, [allOrders, mealFilter]);
+    if (mealFilter === "all") return activeOrders;
+    return activeOrders.filter((o) => o.mealType === mealFilter);
+  }, [activeOrders, mealFilter]);
 
   const activeSummary = useMemo(() => {
     return deliveryService.getDeliverySummary(shiftOrders);
@@ -118,14 +122,23 @@ export function DeliveryDashboardPage() {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const customer = customerMap.get(o.customerId);
-        const name = customer?.fullName?.toLowerCase() || "";
-        const area = o.zoneId?.toLowerCase() || "";
-        if (!name.includes(q) && !area.includes(q)) return false;
+        const name = (o.customerName || customer?.fullName || "").toLowerCase();
+        const area = (zoneMap.get(o.zoneId || "") || o.zoneId || "").toLowerCase();
+        const displayId = (o.displayId || "").toLowerCase();
+        const orderId = (o.id || "").toLowerCase();
+        if (
+          !name.includes(q) &&
+          !area.includes(q) &&
+          !displayId.includes(q) &&
+          !orderId.includes(q)
+        ) {
+          return false;
+        }
       }
 
       return true;
     });
-  }, [allOrders, mealFilter, statusFilter, partnerFilter, searchQuery, customerMap]);
+  }, [allOrders, mealFilter, statusFilter, partnerFilter, searchQuery, customerMap, zoneMap]);
 
   const groupedOrders = useMemo(() => {
     return deliveryService.getAreaDeliveryGroups(
@@ -155,8 +168,8 @@ export function DeliveryDashboardPage() {
           const isSelected = mealFilter === meal;
           const count =
             meal === "all"
-              ? allOrders.length
-              : allOrders.filter((o) => o.mealType === meal).length;
+              ? activeOrders.length
+              : activeOrders.filter((o) => o.mealType === meal).length;
           return (
             <button
               key={meal}
@@ -200,19 +213,6 @@ export function DeliveryDashboardPage() {
         onPartnerChange={setPartnerFilter}
         partners={deliveryPartners}
       />
-
-      {/* Structural placeholder for future Maps integration */}
-      <PremiumCard className="p-4 bg-rice-50/50 border-dashed border-2 border-gold/40 hidden md:flex items-center justify-center opacity-70 cursor-not-allowed">
-        <div className="text-center">
-          <MapPin size={24} className="mx-auto text-gold mb-2" />
-          <h3 className="font-display font-semibold text-primary">
-            Live Map View
-          </h3>
-          <p className="text-sm text-text-muted max-w-sm">
-            Architecture ready for GPS tracking and Route Optimization.
-          </p>
-        </div>
-      </PremiumCard>
 
       <DeliveryDispatchTable
         groupedOrders={groupedOrders}

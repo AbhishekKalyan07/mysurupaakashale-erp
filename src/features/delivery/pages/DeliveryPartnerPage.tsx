@@ -9,12 +9,13 @@ import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import { DeliveryPartnerTable } from "../components/DeliveryPartnerTable";
 import { useReferenceData } from "@/shared/hooks/useReferenceData";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
+import { APP_CONFIG } from "@/shared/config/appConfig";
 import type { OrderStatus } from "@/shared/types";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 function getDefaultMealType(): string {
   const formatter = getCachedDateTimeFormatter("en-US", {
-    timeZone: "Asia/Kolkata",
+    timeZone: APP_CONFIG.timezone,
     hour: "numeric",
     hour12: false,
   });
@@ -22,8 +23,8 @@ function getDefaultMealType(): string {
   // Intl.DateTimeFormat can return '24' for midnight when hourCycle is not set properly, parsing safely.
   const hour = parseInt(hourStr.replace(/[^0-9]/g, ""), 10) % 24;
 
-  if (hour < 11) return "breakfast";
-  if (hour < 16) return "lunch";
+  if (hour < APP_CONFIG.orders.shiftCutoffHours.breakfastEnd) return "breakfast";
+  if (hour < APP_CONFIG.orders.shiftCutoffHours.lunchEnd) return "lunch";
   return "dinner";
 }
 

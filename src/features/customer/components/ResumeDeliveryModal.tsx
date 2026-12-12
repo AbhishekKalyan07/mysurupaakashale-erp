@@ -65,7 +65,7 @@ export function ResumeDeliveryModal({
     setLoading(true);
     try {
       if (resumeDate === "today" && canResumeToday) {
-        // Create skip record for missed meals today
+        // Create/merge skip record for missed meals today
         if (skippedMealsToday.length > 0) {
           const skipRef = doc(
             db,
@@ -74,13 +74,34 @@ export function ResumeDeliveryModal({
             "skips",
             today,
           );
-          await setDoc(skipRef, {
+          let existingMeals: string[] = [];
+          try {
+            const { getDoc } = await import("firebase/firestore");
+            if (typeof getDoc === "function") {
+              const existingSnap = await getDoc(skipRef);
+              if (existingSnap?.exists?.()) {
+                existingMeals =
+                  (existingSnap.data()?.mealTypes as string[]) || [];
+              }
+            }
+          } catch {
+            // Proceed with new skip payload if existing skip doc cannot be read
+          }
+          const mergedMeals = Array.from(
+            new Set([...existingMeals, ...skippedMealsToday]),
+          );
+          const skipPayload = {
             date: today,
-            mealTypes: skippedMealsToday,
+            mealTypes: mergedMeals,
             reason: "Resumed late in the day",
             createdAt: serverTimestamp() as unknown as Timestamp,
             createdBy: subscription.customerId,
-          });
+          };
+          if (existingMeals.length > 0) {
+            await setDoc(skipRef, skipPayload, { merge: true });
+          } else {
+            await setDoc(skipRef, skipPayload);
+          }
         }
 
         // Safely restore remaining orders for today via unskipRequests queue and restoreOrdersForUnskipDay
@@ -126,10 +147,15 @@ export function ResumeDeliveryModal({
       queryClient.invalidateQueries({
         queryKey: queryKeys.subscriptions.active(subscription.customerId),
       });
+      queryClient.invalidateQueries({ queryKey: ["todaysOrders"] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["orderHistory"] });
+      queryClient.invalidateQueries({ queryKey: ["orderHistoryPaginated"] });
       onClose();
     } catch (err) {
       console.error("Failed to resume delivery:", err);
-      toast.error("Failed to resume delivery.");
+      const { extractErrorMessage } = await import("@/shared/utils/errorHandler");
+      toast.error(extractErrorMessage(err, "Failed to resume delivery."));
     } finally {
       setLoading(false);
     }

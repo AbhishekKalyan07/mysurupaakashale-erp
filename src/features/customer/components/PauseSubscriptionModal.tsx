@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useId } from "react";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { subscriptionService } from "@/shared/services/business/subscriptionService";
@@ -8,6 +8,8 @@ import { toast } from "react-hot-toast";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import type { Subscription } from "@/shared/types";
 import { XCircle, Calendar, PauseCircle } from "lucide-react";
+import { useScrollLock } from "@/shared/hooks/useScrollLock";
+import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 
 interface PauseSubscriptionModalProps {
   subscription: Subscription;
@@ -21,6 +23,10 @@ export function PauseSubscriptionModal({
   onClose,
 }: PauseSubscriptionModalProps) {
   const [updating, setUpdating] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  useScrollLock(true);
+  useFocusTrap(modalRef, true, { onEscape: onClose });
   const queryClient = useQueryClient();
 
   // Calculate India local date and check cancellation cutoffs via canonical getModifiableMeals
@@ -41,6 +47,10 @@ export function PauseSubscriptionModal({
     e.preventDefault();
     if (!pauseStartDate) {
       toast.error("Pause start date is required");
+      return;
+    }
+    if (pauseEndDate && pauseEndDate < pauseStartDate) {
+      toast.error("Pause end date cannot be earlier than pause start date.");
       return;
     }
 
@@ -74,7 +84,13 @@ export function PauseSubscriptionModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div
+      ref={modalRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+    >
       <Card className="max-w-md w-full bg-white p-5 sm:p-6 relative rounded-2xl shadow-2xl border border-primary/20 max-h-[90dvh] overflow-y-auto">
         <button
           aria-label="Close"
@@ -89,7 +105,7 @@ export function PauseSubscriptionModal({
             <PauseCircle size={22} />
           </div>
           <div>
-            <h2 className="text-xl font-bold font-serif text-ink-900">
+            <h2 id={titleId} className="text-xl font-bold font-serif text-ink-900">
               Pause Subscription
             </h2>
             <p className="text-xs text-ink-600">

@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, Edit, Trash2, Globe, Archive, CalendarDays } from "lucide-react";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumBadge as Badge } from "@/shared/components/ui/PremiumBadge";
+import { PremiumModal } from "@/shared/components/ui/PremiumModal";
 import { TableSkeleton } from "@/shared/components/feedback/SkeletonLoader";
 import { ErrorState } from "@/shared/components/feedback/ErrorState";
 import { EmptyState } from "@/shared/components/feedback/EmptyState";
@@ -26,6 +28,11 @@ export function DailyMenuListPage() {
   const publishMutation = usePublishDailyMenu();
   const archiveMutation = useArchiveDailyMenu();
 
+  const [confirmAction, setConfirmAction] = useState<{
+    type: "delete" | "publish" | "archive";
+    id: string;
+  } | null>(null);
+
   if (isLoading)
     return (
       <div className="p-8">
@@ -43,24 +50,25 @@ export function DailyMenuListPage() {
     );
   }
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this draft menu?")) return;
-    await deleteMutation.mutateAsync(id);
+  const handleDelete = (id: string) => {
+    setConfirmAction({ type: "delete", id });
   };
 
-  const handlePublish = async (id: string) => {
-    if (
-      !confirm(
-        "Publishing this menu will archive any currently published menu for the same date. Continue?",
-      )
-    )
-      return;
-    await publishMutation.mutateAsync(id);
+  const handlePublish = (id: string) => {
+    setConfirmAction({ type: "publish", id });
   };
 
-  const handleArchive = async (id: string) => {
-    if (!confirm("Are you sure you want to archive this menu?")) return;
-    await archiveMutation.mutateAsync(id);
+  const handleArchive = (id: string) => {
+    setConfirmAction({ type: "archive", id });
+  };
+
+  const executeConfirmAction = async () => {
+    if (!confirmAction) return;
+    const { type, id } = confirmAction;
+    setConfirmAction(null);
+    if (type === "delete") await deleteMutation.mutateAsync(id);
+    else if (type === "publish") await publishMutation.mutateAsync(id);
+    else if (type === "archive") await archiveMutation.mutateAsync(id);
   };
 
   return (
@@ -76,7 +84,7 @@ export function DailyMenuListPage() {
           </p>
         </div>
         <Button
-          onClick={() => navigate(`/${role}/menus/new`)}
+          onClick={() => navigate(`/${role ?? "kitchen"}/menus/new`)}
           className="shrink-0"
         >
           <Plus size={16} />
@@ -109,6 +117,42 @@ export function DailyMenuListPage() {
           ))}
         </div>
       )}
+
+      <PremiumModal
+        isOpen={Boolean(confirmAction)}
+        onClose={() => setConfirmAction(null)}
+        title={
+          confirmAction?.type === "delete"
+            ? "Delete Draft Menu"
+            : confirmAction?.type === "publish"
+              ? "Publish Menu"
+              : "Archive Menu"
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-700">
+            {confirmAction?.type === "delete"
+              ? "Are you sure you want to delete this draft menu?"
+              : confirmAction?.type === "publish"
+                ? "Publishing this menu will archive any currently published menu for the same date. Continue?"
+                : "Are you sure you want to archive this menu?"}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => setConfirmAction(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={confirmAction?.type === "delete" ? "danger" : "primary"}
+              onClick={executeConfirmAction}
+            >
+              Confirm
+            </Button>
+          </div>
+        </div>
+      </PremiumModal>
     </div>
   );
 }
@@ -136,10 +180,11 @@ function MenuCard({
       <div className="p-4 border-b border-rice-200 bg-rice-25 flex items-center justify-between">
         <h3 className="font-display font-bold text-ink-900 text-lg">
           {getCachedDateTimeFormatter("en-IN", {
+            timeZone: "Asia/Kolkata",
             weekday: "short",
             month: "short",
             day: "numeric",
-          }).format(new Date(menu.date))}
+          }).format(new Date(`${menu.date}T00:00:00+05:30`))}
         </h3>
         <Badge
           variant={isPublished ? "success" : isDraft ? "warning" : "default"}

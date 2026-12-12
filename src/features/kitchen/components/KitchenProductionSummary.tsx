@@ -33,7 +33,7 @@ export function KitchenProductionSummary({
       const mealName =
         order.mealName ||
         (order.itemsLabel || "")
-          .replace(`Subscription - ${mealType}`, "")
+          .replace(new RegExp(`Subscription - ${mealType}`, "i"), "")
           .trim()
           .replace(/^[()]+|[()]+$/g, "") ||
         order.addonName ||
@@ -97,7 +97,12 @@ export function KitchenProductionSummary({
     return grouped;
   }, [specialOrders]);
 
-  if (orders.length === 0) {
+  const hasActiveItems =
+    Object.keys(summary.breakfast).length > 0 ||
+    Object.keys(summary.lunch).length > 0 ||
+    Object.keys(summary.dinner).length > 0;
+
+  if (orders.length === 0 || !hasActiveItems) {
     return (
       <EmptyState
         icon={<ChefHat size={40} className="text-primary/40" />}

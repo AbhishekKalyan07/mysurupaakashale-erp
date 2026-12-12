@@ -133,18 +133,26 @@ class OrderRepository extends BaseRepository<Order> {
       where("date", "==", date),
       where("mealType", "==", mealType),
     ];
-    if (kitchenId) {
+    if (kitchenId && kitchenId !== "all") {
       constraints.push(where("kitchenId", "==", kitchenId));
     }
     return this.list(...constraints);
   }
 
   /**
-   * Check if any orders exist for a given date.
+   * Check if any orders exist for a given date (optionally scoped to a kitchen).
    * Used to protect published Daily Menus from being mutated after orders are generated.
    */
-  async hasOrdersForDate(date: string): Promise<boolean> {
-    const orders = await this.list(where("date", "==", date), limit(1));
+  async hasOrdersForDate(
+    date: string,
+    kitchenId?: string | null,
+  ): Promise<boolean> {
+    const constraints: QueryConstraint[] = [where("date", "==", date)];
+    if (kitchenId && kitchenId !== "all") {
+      constraints.push(where("kitchenId", "==", kitchenId));
+    }
+    constraints.push(limit(1));
+    const orders = await this.list(...constraints);
     return orders.length > 0;
   }
 
@@ -274,17 +282,21 @@ class OrderRepository extends BaseRepository<Order> {
    * Batch create multiple orders. Used by the daily order generation script.
    */
   async batchCreate(orders: Omit<Order, "id">[]): Promise<void> {
+    if (!orders.length) return;
     const { writeBatch } = await import("firebase/firestore");
-    const batch = writeBatch(db);
+    const BATCH_SIZE = 450;
 
-    for (const orderData of orders) {
-      const orderId = crypto.randomUUID();
-      const displayId = `ORD-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-      const ref = doc(this.collectionRef, orderId);
-      batch.set(ref, { ...orderData, id: orderId, displayId } as Order);
+    for (let i = 0; i < orders.length; i += BATCH_SIZE) {
+      const chunk = orders.slice(i, i + BATCH_SIZE);
+      const batch = writeBatch(db);
+      for (const orderData of chunk) {
+        const orderId = crypto.randomUUID();
+        const displayId = `ORD-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+        const ref = doc(this.collectionRef, orderId);
+        batch.set(ref, { ...orderData, id: orderId, displayId } as Order);
+      }
+      await batch.commit();
     }
-
-    await batch.commit();
   }
 
   /**
@@ -344,6 +356,27 @@ class OrderRepository extends BaseRepository<Order> {
     newStatus: string,
     notes?: string,
   ): Promise<void> {
+    if (!orderId) throw new Error("Order ID is required");
+    const validStatuses: ReadonlySet<string> = new Set([
+      "scheduled",
+      "preparing",
+      "packing",
+      "packed",
+      "ready_for_pickup",
+      "picked_up",
+      "out_for_delivery",
+      "delivered",
+      "failed_delivery",
+      "returned_delivery",
+      "skipped",
+      "cancelled",
+      "locked",
+      "closed",
+    ]);
+    if (!validStatuses.has(newStatus)) {
+      throw new Error(`Invalid order workflow status: ${newStatus}`);
+    }
+
     // Phase 7: Client-side workflow update with history tracking
     await runTransaction(db, async (t) => {
       const orderRef = doc(db, "orders", orderId);
@@ -351,6 +384,21 @@ class OrderRepository extends BaseRepository<Order> {
       if (!snap.exists()) throw new Error("Order not found");
 
       const oldData = snap.data() as Order;
+      const terminalStatuses = new Set([
+        "delivered",
+        "cancelled",
+        "skipped",
+        "returned_delivery",
+        "closed",
+      ]);
+      if (
+        terminalStatuses.has(oldData.status) &&
+        oldData.status !== newStatus
+      ) {
+        throw new Error(
+          `Cannot transition order ${orderId} from terminal status ${oldData.status} to ${newStatus}`,
+        );
+      }
 
       const payload: Partial<Order> = {
         status: newStatus as OrderStatus,
@@ -359,6 +407,7 @@ class OrderRepository extends BaseRepository<Order> {
 
       const kitchenStatuses = [
         "scheduled",
+        "preparing",
         "packing",
         "packed",
         "ready_for_pickup",

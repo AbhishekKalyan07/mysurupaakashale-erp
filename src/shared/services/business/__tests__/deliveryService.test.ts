@@ -243,9 +243,13 @@ describe("deliveryService", () => {
           deliveryPartnerId: driverId,
         } as any);
         await deliveryService.startDelivery("o1", driverId);
-        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
-          status: "out_for_delivery",
-        });
+        expect(orderRepository.update).toHaveBeenCalledWith(
+          "o1",
+          expect.objectContaining({
+            status: "out_for_delivery",
+            outForDeliveryAt: expect.anything(),
+          }),
+        );
       });
     });
 
@@ -266,9 +270,13 @@ describe("deliveryService", () => {
           deliveryPartnerId: driverId,
         } as any);
         await deliveryService.markDelivered("o1", driverId);
-        expect(orderRepository.update).toHaveBeenCalledWith("o1", {
-          status: "delivered",
-        });
+        expect(orderRepository.update).toHaveBeenCalledWith(
+          "o1",
+          expect.objectContaining({
+            status: "delivered",
+            deliveredAt: expect.anything(),
+          }),
+        );
       });
     });
 

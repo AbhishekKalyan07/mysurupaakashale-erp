@@ -209,6 +209,19 @@ function WorkflowTimeline({
             ✗ Failed
           </PremiumButton>
         )}
+        {variant === "delivery" &&
+          (status === "out_for_delivery" || status === "failed_delivery") && (
+            <PremiumButton
+              size="sm"
+              variant="secondary"
+              onClick={() => onStatusChange?.("returned_delivery")}
+              isLoading={isAdvancing}
+              disabled={isAdvancing}
+              className="min-h-[48px] px-4 text-xs sm:text-sm font-semibold"
+            >
+              ↩ Returned
+            </PremiumButton>
+          )}
       </div>
 
       <div

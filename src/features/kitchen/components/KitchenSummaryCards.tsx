@@ -20,22 +20,22 @@ export function KitchenSummaryCards({ progress }: Props) {
         </div>
       </Card>
 
-      {/* 2. Pending */}
+      {/* 2. Scheduled */}
       <Card className="p-3 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 border-l-4 border-l-info">
         <div className="flex items-center gap-1.5 text-ink-500 font-sans text-xs uppercase tracking-wider font-bold truncate">
           <Inbox size={14} className="text-info shrink-0" />
-          <span className="truncate">Pending</span>
+          <span className="truncate">Scheduled</span>
         </div>
         <div className="text-xl sm:text-2xl font-data font-bold text-ink-900">
           {progress.scheduled}
         </div>
       </Card>
 
-      {/* 3. Preparing */}
+      {/* 3. Packing */}
       <Card className="p-3 sm:p-4 flex flex-col justify-between gap-1.5 sm:gap-2 border-l-4 border-l-warning">
         <div className="flex items-center gap-1.5 text-ink-500 font-sans text-xs uppercase tracking-wider font-bold truncate">
           <Loader2 size={14} className="text-warning animate-spin shrink-0" />
-          <span className="truncate">Preparing</span>
+          <span className="truncate">Packing</span>
         </div>
         <div className="text-xl sm:text-2xl font-data font-bold text-ink-900">
           {progress.packing}

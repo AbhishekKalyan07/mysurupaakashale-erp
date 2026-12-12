@@ -76,9 +76,9 @@ export function AdminZonesPage() {
                       {zone.isActive ? "Active" : "Inactive"}
                     </Badge>
                   </div>
-                  <h3 className="font-bold text-xl text-primary">
+                  <h2 className="font-bold text-xl text-primary">
                     {zone.name}
-                  </h3>
+                  </h2>
                 </div>
                 <div className="bg-primary/5 text-primary p-2.5 rounded-xl border border-primary/10 shadow-sm">
                   <Map size={22} className="text-primary" />
@@ -135,7 +135,7 @@ export function AdminZonesPage() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-red-500 font-bold hover:bg-red-50 hover:text-red-600 transition-colors"
+                  className="text-red-700 font-bold hover:bg-red-50 hover:text-red-800 transition-colors"
                   isLoading={
                     deleteMutation.isPending &&
                     deleteMutation.variables === zone.id

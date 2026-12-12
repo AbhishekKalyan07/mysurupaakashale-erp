@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { getTodayInTimezone } from "@/shared/lib/date";
-import { toast } from "react-hot-toast";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -143,7 +142,6 @@ export function DailyMenuEditorPage() {
       navigate(basePath);
     } catch (err) {
       console.error(err);
-      toast.error("Failed to save menu.");
     }
   };
 
