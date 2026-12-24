@@ -1,5 +1,7 @@
 import { cn } from "@/shared/lib/cn";
 import type { OrderStatus } from "@/shared/types";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface StatusChipProps {
   status: OrderStatus;
@@ -110,7 +112,11 @@ export function StatusChip({
   showDot = true,
   className,
 }: StatusChipProps) {
+  const { t } = useTranslation();
   const config = STATUS_CONFIG[status] ?? STATUS_CONFIG.scheduled;
+  const labelKey = `status.${status}` as TranslationKey;
+  const translatedLabel = t(labelKey);
+  const displayLabel = translatedLabel === labelKey ? config.label : translatedLabel;
 
   return (
     <span
@@ -133,7 +139,7 @@ export function StatusChip({
           )}
         />
       )}
-      {config.label}
+      {displayLabel}
     </span>
   );
 }

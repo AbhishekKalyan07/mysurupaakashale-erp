@@ -2,8 +2,11 @@ import { useState } from "react";
 import { Menu, LogOut } from "lucide-react";
 import { PremiumButton } from "@/shared/components/ui/PremiumButton";
 import { useAuth } from "@/features/auth/hooks/useAuth";
-import { ROLE_LABELS, type Role } from "@/shared/constants/roles";
+import { ROLES, type Role } from "@/shared/constants/roles";
 import { NotificationBell } from "@/features/notifications/components/NotificationBell";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface PremiumNavbarProps {
   onMenuClick: () => void;
@@ -13,6 +16,13 @@ interface PremiumNavbarProps {
 export function PremiumNavbar({ onMenuClick, role }: PremiumNavbarProps) {
   const { profile, signOut } = useAuth();
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const { t } = useTranslation();
+
+  const showLanguageSwitcher =
+    role === ROLES.CUSTOMER ||
+    role === ROLES.DELIVERY_PARTNER ||
+    role === ROLES.KITCHEN;
+  const roleLabel = t(`nav.role.${role}` as TranslationKey);
 
   const initial = profile?.fullName?.trim().charAt(0).toUpperCase() || "?";
 
@@ -48,17 +58,18 @@ export function PremiumNavbar({ onMenuClick, role }: PremiumNavbarProps) {
           />
           <div className="min-w-0">
             <p className="font-display text-sm font-bold text-primary leading-tight truncate">
-              Mysuru Paakashale
+              {t("common.appName")}
             </p>
-            <p className="text-[10px] uppercase tracking-widest text-gold-dark font-semibold truncate">
-              {ROLE_LABELS[role]}
+            <p className="hidden min-[380px]:block text-[10px] uppercase tracking-widest text-gold-dark font-semibold truncate">
+              {roleLabel}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Right: notification bell + avatar + sign out */}
+      {/* Right: language switcher (operational/customer), notification bell + avatar + sign out */}
       <div className="flex items-center gap-2">
+        {showLanguageSwitcher && <LanguageSwitcher compact />}
         <NotificationBell
           centerRoute={
             role === "customer"
@@ -71,11 +82,11 @@ export function PremiumNavbar({ onMenuClick, role }: PremiumNavbarProps) {
         <div className="hidden sm:flex items-center gap-2 pl-1">
           <div className="text-right hidden md:block">
             <p className="text-sm font-semibold text-text leading-tight">
-              {profile?.fullName || "Loading…"}
+              {profile?.fullName || t("common.loading")}
             </p>
             {role && (
               <p className="text-[11px] text-text-muted font-medium leading-tight flex items-center justify-end gap-1.5">
-                <span>{ROLE_LABELS[role]}</span>
+                <span>{roleLabel}</span>
                 {profile?.displayId && (
                   <span className="font-mono text-[10px] bg-primary/10 text-primary px-1.5 py-0.5 rounded font-bold">
                     {profile.displayId}
@@ -99,7 +110,7 @@ export function PremiumNavbar({ onMenuClick, role }: PremiumNavbarProps) {
           size="icon-sm"
           onClick={handleSignOut}
           isLoading={isSigningOut}
-          aria-label="Sign out"
+          aria-label={t("common.signOut")}
           className="text-text-muted hover:text-danger hover:bg-danger-subtle"
         >
           <LogOut size={17} />

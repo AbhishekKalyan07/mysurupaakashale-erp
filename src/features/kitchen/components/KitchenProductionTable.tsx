@@ -10,6 +10,8 @@ import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import { ChefHat, Search } from "lucide-react";
 import { OrderCard } from "@/shared/components/ui/OrderCard";
 import { formatAllottedId } from "@/shared/utils/displayId";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface Props {
   orders: Order[];
@@ -28,6 +30,7 @@ export function KitchenProductionTable({
   onAdvanceStatus,
   advancingOrders,
 }: Props) {
+  const { t } = useTranslation();
   // Filter States
   const [searchQuery, setSearchQuery] = useState("");
   const [mealFilter, setMealFilter] = useState<
@@ -181,7 +184,7 @@ export function KitchenProductionTable({
           />
           <input
             type="search"
-            placeholder="Search customer or Order ID..."
+            placeholder={t("kitchen.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full h-11 sm:h-9 pl-9 pr-3 rounded-lg border border-rice-300 bg-white text-sm focus:ring-2 focus:ring-leaf-500 outline-none"
@@ -194,13 +197,12 @@ export function KitchenProductionTable({
             <button
               key={meal}
               onClick={() => setMealFilter(meal)}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-colors uppercase ${
-                mealFilter === meal
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-colors uppercase ${mealFilter === meal
                   ? "bg-ink-900 text-white"
                   : "bg-surface-2 text-ink-500 border border-border hover:bg-surface-3"
-              }`}
+                }`}
             >
-              {meal}
+              {meal === "all" ? t("common.all") : t(`meal.${meal}` as TranslationKey)}
             </button>
           ))}
         </div>
@@ -209,24 +211,22 @@ export function KitchenProductionTable({
         <button
           type="button"
           onClick={() => setSpecialNotesOnly((prev) => !prev)}
-          className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-all flex items-center gap-1.5 border uppercase ${
-            specialNotesOnly
+          className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-all flex items-center gap-1.5 border uppercase ${specialNotesOnly
               ? "bg-amber-600 text-white border-amber-700 shadow-sm"
               : "bg-surface-2 text-ink-600 border-border hover:bg-surface-3"
-          }`}
+            }`}
           title={
             specialNotesOnly
               ? "Disable special notes filter"
               : "Filter orders with special instructions or packing notes"
           }
         >
-          <span>⚠️ Special Notes Only</span>
+          <span>⚠️ {t("kitchen.specialNotesOnly")}</span>
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              specialNotesOnly
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${specialNotesOnly
                 ? "bg-amber-800 text-white"
                 : "bg-rice-200 text-ink-700"
-            }`}
+              }`}
           >
             {specialNotesCount}
           </span>
@@ -300,12 +300,12 @@ export function KitchenProductionTable({
                 : undefined;
               const partner = order.deliveryPartnerId
                 ? order.driverName ||
-                  partnerMap.get(order.deliveryPartnerId) ||
-                  formatAllottedId(
-                    undefined,
-                    order.deliveryPartnerId,
-                    "delivery_partner",
-                  )
+                partnerMap.get(order.deliveryPartnerId) ||
+                formatAllottedId(
+                  undefined,
+                  order.deliveryPartnerId,
+                  "delivery_partner",
+                )
                 : undefined;
               const plan =
                 order.source === "subscription" ? order.planTier : "One-Time";

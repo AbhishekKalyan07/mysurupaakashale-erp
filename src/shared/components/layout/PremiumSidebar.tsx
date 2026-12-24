@@ -2,9 +2,30 @@ import { useState, useEffect } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { cn } from "@/shared/lib/cn";
-import { ROLE_LABELS, type Role } from "@/shared/constants/roles";
+import { type Role } from "@/shared/constants/roles";
 import { NAV_ITEMS_BY_ROLE } from "./navConfig";
 import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
+
+const NAV_LABEL_KEYS: Record<string, TranslationKey> = {
+  Dashboard: "nav.dashboard",
+  Home: "nav.home",
+  Production: "nav.production",
+  "My Route": "nav.myRoute",
+  Plans: "nav.plans",
+  Subscription: "nav.subscription",
+  Subscriptions: "nav.subscriptions",
+  Orders: "nav.orders",
+  Payments: "nav.payments",
+  Profile: "nav.profile",
+  Notifications: "nav.notifications",
+  "Billing & Payments": "nav.billingPayments",
+  "Order History": "nav.orderHistory",
+  "My Feedback": "nav.myFeedback",
+  "Get App": "nav.getApp",
+  Menus: "nav.menus",
+};
 
 interface PremiumSidebarProps {
   role: Role;
@@ -16,6 +37,11 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
   const items = NAV_ITEMS_BY_ROLE[role];
   const location = useLocation();
   const { triggerInstall } = usePWAInstall();
+  const { t } = useTranslation();
+  const translateLabel = (label: string) => {
+    const key = NAV_LABEL_KEYS[label];
+    return key ? t(key) : label;
+  };
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       return localStorage.getItem("sidebar_collapsed") === "true";
@@ -76,10 +102,10 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
               )}
             >
               <p className="font-display text-[14px] font-bold text-primary tracking-wide leading-tight">
-                Mysuru Paakashale
+                {t("common.appName")}
               </p>
               <p className="text-[10px] uppercase tracking-[0.18em] text-primary/80 font-semibold leading-tight">
-                {ROLE_LABELS[role]}
+                {t(`nav.role.${role}` as TranslationKey)}
               </p>
             </div>
           </div>
@@ -126,6 +152,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
               )}
               <div className="space-y-0.5">
                 {group.items.map(({ label, to, icon: Icon }) => {
+                  const displayLabel = translateLabel(label);
                   const isGetApp = to === "#get-app";
 
                   if (isGetApp) {
@@ -136,7 +163,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                           triggerInstall();
                           onClose();
                         }}
-                        title={isCollapsed ? label : undefined}
+                        title={isCollapsed ? displayLabel : undefined}
                         className={cn(
                           "w-full flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-sm font-medium",
                           "transition-all duration-150 group relative",
@@ -155,7 +182,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                             isCollapsed ? "lg:opacity-0 lg:w-0" : "opacity-100 w-auto",
                           )}
                         >
-                          {label}
+                          {displayLabel}
                           <span className="text-[9px] font-bold uppercase tracking-wider bg-secondary/15 text-secondary px-1.5 py-0.5 rounded-full border border-secondary/20">
                             Free
                           </span>
@@ -193,7 +220,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                       to={to}
                       end={to === "/dashboard"}
                       onClick={onClose}
-                      title={isCollapsed ? label : undefined}
+                      title={isCollapsed ? displayLabel : undefined}
                       className={({ isActive: navLinkActive }) => {
                         const isActive = isItemActive(navLinkActive);
                         return cn(
@@ -231,7 +258,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                                   : "opacity-100 w-auto",
                               )}
                             >
-                              {label}
+                              {displayLabel}
                             </span>
                           </>
                         );
@@ -254,7 +281,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
           >
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse shrink-0" />
             <span className="text-[10px] text-primary/50 font-medium truncate">
-              System Online
+              {t("nav.systemOnline")}
             </span>
           </div>
         </div>

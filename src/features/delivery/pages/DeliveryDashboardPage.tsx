@@ -10,8 +10,11 @@ import { DeliverySummaryCards } from "../components/DeliverySummaryCards";
 import { DeliveryFilters } from "../components/DeliveryFilters";
 import { DeliveryDispatchTable } from "../components/DeliveryDispatchTable";
 import { deliveryService } from "@/shared/services/business/deliveryService";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 export function DeliveryDashboardPage() {
+  const { t } = useTranslation();
   const today = getTodayInTimezone();
   const { role } = useAuth();
   const canReassign = role === "admin";
@@ -158,8 +161,17 @@ export function DeliveryDashboardPage() {
   return (
     <div className="space-y-6 pb-20">
       <HeroBanner
-        userName="Dispatch Team"
-        subtitle={`Date: ${today} | ${mealFilter === "all" ? "All Shifts" : mealFilter.charAt(0).toUpperCase() + mealFilter.slice(1) + " Shift"} | Orders: ${shiftOrders.length}`}
+        userName={t("delivery.dispatchTeam")}
+        subtitle={t("delivery.dispatchSubtitle", {
+          date: today,
+          shift:
+            mealFilter === "all"
+              ? t("delivery.allShifts")
+              : t("delivery.shiftLabel", {
+                meal: t(`meal.${mealFilter}` as TranslationKey),
+              }),
+          count: shiftOrders.length,
+        })}
       />
 
       {/* Shift Selector Pills */}
@@ -175,23 +187,21 @@ export function DeliveryDashboardPage() {
               key={meal}
               type="button"
               onClick={() => setMealFilter(meal)}
-              className={`px-4 py-2 rounded-xl font-display font-medium text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 shadow-xs cursor-pointer ${
-                isSelected
+              className={`px-4 py-2 rounded-xl font-display font-medium text-xs sm:text-sm flex items-center gap-2 transition-all duration-200 shadow-xs cursor-pointer ${isSelected
                   ? "bg-primary text-white shadow-primary/20 scale-[1.02]"
                   : "bg-white text-text-muted hover:text-text hover:bg-rice-100 border border-border"
-              }`}
+                }`}
             >
               <span>
                 {meal === "all"
-                  ? "All Shifts"
-                  : meal.charAt(0).toUpperCase() + meal.slice(1)}
+                  ? t("delivery.allShifts")
+                  : t(`meal.${meal}` as TranslationKey)}
               </span>
               <span
-                className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold ${
-                  isSelected
+                className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold ${isSelected
                     ? "bg-white/20 text-white"
                     : "bg-surface-3 text-text-muted"
-                }`}
+                  }`}
               >
                 {count}
               </span>

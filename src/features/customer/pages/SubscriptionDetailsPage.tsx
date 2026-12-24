@@ -50,8 +50,11 @@ import { Edit2, PlusCircle } from "lucide-react";
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
 import { getModifiableMeals, getTodayIST } from "@/shared/utils/dateUtils";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 export function SubscriptionDetailsPage() {
+  const { t } = useTranslation();
   const {
     data: subscription,
     isLoading: isSubLoading,
@@ -307,10 +310,10 @@ export function SubscriptionDetailsPage() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
         <div>
           <span className="text-xs uppercase font-sans tracking-widest text-ink-500 font-semibold">
-            Manage Subscription
+            {t("customer.manageSubscription")}
           </span>
           <h1 className="text-3xl font-serif font-bold text-ink-900 mt-1">
-            {selectedPlan?.name || "Meal Plan Subscription"}
+            {selectedPlan?.name || t("customer.mealPlanSubscription")}
           </h1>
         </div>
         <Badge
@@ -323,10 +326,10 @@ export function SubscriptionDetailsPage() {
         >
           {subscription.status === "pending_payment" && latestPayment ? (
             <>
-              <Clock size={16} /> Approval Pending
+              <Clock size={16} /> {t("customer.approvalPending")}
             </>
           ) : (
-            subscription.status.replace("_", " ")
+            t(`status.${subscription.status}` as TranslationKey)
           )}
         </Badge>
       </div>
@@ -340,7 +343,7 @@ export function SubscriptionDetailsPage() {
                 <Clock className="text-blue-600 shrink-0 mt-1" size={22} />
                 <div>
                   <h2 className="text-ink-900 font-bold font-sans text-base">
-                    Payment Under Verification
+                    {t("customer.paymentUnderVerification")}
                   </h2>
                   <p className="text-ink-600 font-sans text-sm mt-1">
                     Your payment of <strong>₹{latestPayment.amount}</strong> via{" "}
@@ -578,7 +581,7 @@ export function SubscriptionDetailsPage() {
                           onClick={() => {
                             const mealText =
                               validMealsToUnskip.length ===
-                              skip.mealTypes.length
+                                skip.mealTypes.length
                                 ? "this day"
                                 : validMealsToUnskip.join(" and ");
                             setConfirmAction({
@@ -753,7 +756,7 @@ export function SubscriptionDetailsPage() {
                       variant="secondary"
                       className="w-full justify-start gap-2.5 text-gold-dark border-gold/30 hover:bg-gold/10 font-sans font-semibold min-h-[44px] py-2.5"
                     >
-                      <PlusCircle size={16} /> Add Today's Add-on
+                      <PlusCircle size={16} /> {t("customer.addAddon")}
                     </Button>
                     <Button
                       onClick={() => setShowCancelTodayModal(true)}
@@ -761,7 +764,7 @@ export function SubscriptionDetailsPage() {
                       variant="secondary"
                       className="w-full justify-start gap-2.5 text-danger border-danger/20 hover:bg-danger/10 hover:text-danger hover:border-danger/30 font-sans font-semibold min-h-[44px] py-2.5"
                     >
-                      <XCircle size={16} /> Cancel Today
+                      <XCircle size={16} /> {t("customer.cancelToday")}
                     </Button>
                     <Button
                       onClick={() => setShowSkipDayModal(true)}
@@ -769,7 +772,7 @@ export function SubscriptionDetailsPage() {
                       variant="secondary"
                       className="w-full justify-start gap-2.5 font-sans font-semibold min-h-[44px] py-2.5"
                     >
-                      <Calendar size={16} /> Skip a Day
+                      <Calendar size={16} /> {t("customer.skipADay")}
                     </Button>
                     <Button
                       onClick={() => setShowPauseModal(true)}
@@ -777,7 +780,7 @@ export function SubscriptionDetailsPage() {
                       variant="secondary"
                       className="w-full justify-start gap-2.5 text-amber-800 border-amber-300 hover:bg-amber-50 font-sans font-semibold min-h-[44px] py-2.5"
                     >
-                      <Pause size={16} /> Pause Subscription
+                      <Pause size={16} /> {t("customer.pauseSubscription")}
                     </Button>
                   </>
                 )}
@@ -787,7 +790,7 @@ export function SubscriptionDetailsPage() {
                     disabled={updating}
                     className="w-full justify-start gap-2.5 font-sans font-semibold min-h-[44px] py-2.5"
                   >
-                    <Play size={16} /> Resume Subscription
+                    <Play size={16} /> {t("customer.resumeSubscription")}
                   </Button>
                 )}
                 {subscription.status !== "cancelled" &&
@@ -798,19 +801,19 @@ export function SubscriptionDetailsPage() {
                       variant="secondary"
                       className="w-full justify-start gap-2.5 text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 font-sans font-semibold min-h-[44px] py-2.5"
                     >
-                      <XCircle size={16} /> Cancel Subscription
+                      <XCircle size={16} /> {t("customer.cancelSubscription")}
                     </Button>
                   )}
                 {(subscription.status === "cancelled" ||
                   subscription.status === "expired") && (
-                  <Button
-                    onClick={() => handleLifecycleAction("renew")}
-                    disabled={updating}
-                    className="w-full justify-start gap-2.5 font-sans font-semibold py-2.5"
-                  >
-                    <RotateCcw size={16} /> Renew Subscription
-                  </Button>
-                )}
+                    <Button
+                      onClick={() => handleLifecycleAction("renew")}
+                      disabled={updating}
+                      className="w-full justify-start gap-2.5 font-sans font-semibold py-2.5"
+                    >
+                      <RotateCcw size={16} /> {t("customer.renewSubscription")}
+                    </Button>
+                  )}
               </div>
             </Card>
           )}

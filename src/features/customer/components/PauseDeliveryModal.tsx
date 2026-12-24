@@ -7,6 +7,7 @@ import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { toast } from "react-hot-toast";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X } from "lucide-react";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
 
 function isSundayDateStr(dateStr: string): boolean {
   if (!dateStr || !dateStr.includes("-")) return false;
@@ -16,6 +17,7 @@ function isSundayDateStr(dateStr: string): boolean {
 }
 
 export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
+  const { t } = useTranslation();
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
@@ -78,23 +80,22 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
             id={titleId}
             className="text-xl sm:text-2xl font-bold font-display text-primary"
           >
-            Schedule Pause
+            {t("customer.modal.schedulePauseTitle")}
           </h2>
           <button
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("common.close")}
             className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-text-muted hover:text-primary hover:bg-primary/10 transition-colors"
           >
             <X size={18} />
           </button>
         </div>
         <p className="text-sm font-sans text-text-muted mb-6 font-medium leading-relaxed bg-primary/5 p-4 rounded-xl border border-primary/10">
-          Select a future date to pause deliveries. Sundays are holidays and
-          excluded automatically.
+          {t("customer.modal.schedulePauseDesc")}
         </p>
 
         <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
-          Select Date
+          {t("customer.modal.selectDate")}
         </label>
         <input
           type="date"
@@ -112,8 +113,8 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
             setSelectedMeals(
               newDate
                 ? (subscription.mealPreferences || []).map(
-                    (p: any) => p.mealType,
-                  )
+                  (p: any) => p.mealType,
+                )
                 : [],
             );
           }}
@@ -168,11 +169,11 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
               const remainingPrice =
                 sortedRemaining.length > 0
                   ? pricingService.calculateAggregatedAmount(
-                      subscription,
-                      remainingKey,
-                      subscription.quantity || 1,
-                      date,
-                    )
+                    subscription,
+                    remainingKey,
+                    subscription.quantity || 1,
+                    date,
+                  )
                   : 0;
 
               return (
@@ -180,7 +181,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
                   {selectedMeals.length > 0 ? (
                     <div className="bg-primary/10 p-3 rounded-lg flex items-center justify-between">
                       <span className="text-xs font-sans text-primary font-medium">
-                        Updated bill for this date:
+                        {t("customer.modal.updatedBillDate")}
                       </span>
                       <span className="font-bold font-mono text-sm text-primary">
                         ₹{remainingPrice}
@@ -195,7 +196,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
                       </>
                     ) : (
                       <span className="text-danger font-medium">
-                        Please select at least one meal to cancel.
+                        {t("customer.modal.selectMealToCancel")}
                       </span>
                     )}
                   </p>
@@ -206,7 +207,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
         )}
 
         <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
-          Reason (Optional)
+          {t("customer.modal.reasonLabel")}
         </label>
         <input
           type="text"
@@ -222,7 +223,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
             className="flex-1 font-bold min-h-[44px]"
             onClick={onClose}
           >
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button
             className="flex-1 font-bold min-h-[44px]"
@@ -230,7 +231,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
             isLoading={skipDay.isPending}
             disabled={!date || selectedMeals.length === 0}
           >
-            Confirm Pause
+            {t("customer.modal.confirmPause")}
           </Button>
         </div>
       </div>

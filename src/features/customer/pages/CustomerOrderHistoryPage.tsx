@@ -12,8 +12,10 @@ import { useNavigate } from "react-router-dom";
 import type { Order } from "@/shared/types";
 import { format } from "date-fns";
 import { GetAppInlineCard } from "../components/GetAppModal";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
 
 export function CustomerOrderHistoryPage() {
+  const { t } = useTranslation();
   const { firebaseUser } = useAuth();
   const navigate = useNavigate();
   const {
@@ -76,7 +78,7 @@ export function CustomerOrderHistoryPage() {
     <div className="max-w-4xl mx-auto px-4 py-8">
       <div className="mb-6 flex items-center gap-3">
         <button
-          aria-label="Back"
+          aria-label={t("common.back")}
           onClick={() => navigate(-1)}
           className="w-10 h-10 flex items-center justify-center rounded-full bg-surface-2 text-text-muted hover:bg-surface-3 transition-colors"
         >
@@ -84,10 +86,10 @@ export function CustomerOrderHistoryPage() {
         </button>
         <div>
           <span className="text-xs uppercase font-sans tracking-widest text-ink-500 font-semibold">
-            My Account
+            {t("customer.myAccount")}
           </span>
           <h1 className="text-2xl sm:text-3xl font-serif font-bold text-ink-900 mt-0.5">
-            Order History
+            {t("customer.orderHistory")}
           </h1>
         </div>
       </div>
@@ -97,7 +99,7 @@ export function CustomerOrderHistoryPage() {
           <div className="bg-surface-1 rounded-xl p-2.5 sm:p-4 border border-border text-center">
             <div className="text-xl sm:text-2xl font-bold font-mono text-text">{orders.length}</div>
             <div className="text-[10px] sm:text-xs font-semibold text-text-muted uppercase tracking-tight sm:tracking-wider mt-1 truncate">
-              Loaded Orders
+              {t("customer.loadedOrders")}
             </div>
           </div>
           <div className="bg-success/10 rounded-xl p-2.5 sm:p-4 border border-success/20 text-center">
@@ -105,7 +107,7 @@ export function CustomerOrderHistoryPage() {
               {orders.filter((o) => o.status === "delivered").length}
             </div>
             <div className="text-[10px] sm:text-xs font-semibold text-success/80 uppercase tracking-tight sm:tracking-wider mt-1 truncate">
-              Delivered
+              {t("status.delivered")}
             </div>
           </div>
           <div className="bg-danger/10 rounded-xl p-2.5 sm:p-4 border border-danger/20 text-center">
@@ -117,7 +119,7 @@ export function CustomerOrderHistoryPage() {
               }
             </div>
             <div className="text-[10px] sm:text-xs font-semibold text-danger/80 uppercase tracking-tight sm:tracking-wider mt-1 truncate">
-              Cancelled
+              {t("status.cancelled")}
             </div>
           </div>
         </div>
@@ -130,8 +132,8 @@ export function CustomerOrderHistoryPage() {
         <div className="py-12">
           <EmptyState
             icon={<PackageOpen size={40} className="text-ink-500" />}
-            title="No Past Orders"
-            description="You haven't received or skipped any orders yet."
+            title={t("customer.noPastOrders")}
+            description={t("customer.noPastOrdersDesc")}
           />
         </div>
       ) : (
@@ -180,7 +182,7 @@ export function CustomerOrderHistoryPage() {
                           <div className="space-y-1.5 text-sm font-sans mt-3 border-t border-rice-200 pt-3">
                             <div className="flex justify-between text-ink-600">
                               <span className="font-medium text-xs">
-                                Items:
+                                {t("common.items")}:
                               </span>
                               <span
                                 className="font-bold text-ink-900 text-xs truncate max-w-[60%] text-right"

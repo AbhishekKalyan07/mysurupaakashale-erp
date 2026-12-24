@@ -23,6 +23,24 @@ import { cn } from "@/shared/lib/cn";
 import type { Role } from "@/shared/constants/roles";
 import { ROLES } from "@/shared/constants/roles";
 import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
+
+const BOTTOM_NAV_LABEL_KEYS: Record<string, TranslationKey> = {
+  Dashboard: "nav.dashboard",
+  Home: "nav.home",
+  Production: "nav.production",
+  "My Route": "nav.myRoute",
+  Plans: "nav.plans",
+  Subscription: "nav.subscription",
+  Profile: "nav.profile",
+  Notifications: "nav.notifications",
+  "Billing & Payments": "nav.billingPayments",
+  "Order History": "nav.orderHistory",
+  "My Feedback": "nav.myFeedback",
+  "Get App": "nav.getApp",
+  Menus: "nav.menus",
+};
 
 
 interface BottomNavTab {
@@ -112,6 +130,11 @@ export function BottomNav({ role }: BottomNavProps) {
   const [showMore, setShowMore] = useState(false);
   const navigate = useNavigate();
   const { triggerInstall } = usePWAInstall();
+  const { t } = useTranslation();
+  const translateLabel = (label: string) => {
+    const key = BOTTOM_NAV_LABEL_KEYS[label];
+    return key ? t(key) : label;
+  };
 
   const tabs = BOTTOM_TABS_BY_ROLE[role] ?? [];
   const moreItems = MORE_ITEMS_BY_ROLE[role] ?? [];
@@ -142,7 +165,7 @@ export function BottomNav({ role }: BottomNavProps) {
           >
             <div className="flex items-center justify-between px-5 pt-4 pb-2">
               <h2 className="font-display font-bold text-base text-text">
-                More
+                {t("nav.more")}
               </h2>
               <button
                 aria-label="Close menu"
@@ -155,9 +178,10 @@ export function BottomNav({ role }: BottomNavProps) {
             <div className="px-4 pb-4 grid grid-cols-3 gap-2">
               {moreItems.map((item) => {
                 const isGetApp = item.to === "#get-app";
+                const itemLabel = translateLabel(item.label);
                 return (
                   <button
-                    aria-label={item.label}
+                    aria-label={itemLabel}
                     key={item.to}
                     onClick={() => {
                       if (isGetApp) {
@@ -174,7 +198,7 @@ export function BottomNav({ role }: BottomNavProps) {
                       className="text-text-muted group-hover:text-secondary transition-colors"
                     />
                     <span className="text-xs font-semibold text-text-muted group-hover:text-secondary transition-colors leading-tight text-center">
-                      {item.label}
+                      {itemLabel}
                     </span>
                   </button>
                 );
@@ -225,7 +249,7 @@ export function BottomNav({ role }: BottomNavProps) {
                         : "text-text-muted text-[10px]",
                     )}
                   >
-                    {tab.label}
+                    {translateLabel(tab.label)}
                   </span>
                 </>
               )}
@@ -256,7 +280,7 @@ export function BottomNav({ role }: BottomNavProps) {
                   showMore ? "text-[11px]" : "text-[10px]",
                 )}
               >
-                More
+                {t("nav.more")}
               </span>
             </button>
           )}

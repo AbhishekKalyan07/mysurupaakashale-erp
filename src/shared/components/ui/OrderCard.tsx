@@ -14,6 +14,8 @@ import { MealBadge } from "./MealBadge";
 import { PremiumButton } from "./PremiumButton";
 import type { Order, OrderStatus } from "@/shared/types";
 import { formatAllottedId, isFormattedDisplayId } from "@/shared/utils/displayId";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Workflow Timeline — next valid action per status
@@ -133,12 +135,22 @@ interface WorkflowTimelineProps {
   isAdvancing?: boolean;
 }
 
+const WORKFLOW_LABEL_KEYS: Record<string, TranslationKey> = {
+  "Start Packing": "order.startPacking",
+  "Mark as Packed": "order.markPacked",
+  "Ready for Pickup": "order.readyForPickup",
+  "Confirm Pickup": "order.confirmPickup",
+  "Start Delivery": "order.startDelivery",
+  "Mark as Delivered": "order.markDelivered",
+};
+
 function WorkflowTimeline({
   status,
   variant,
   onStatusChange,
   isAdvancing,
 }: WorkflowTimelineProps) {
+  const { t } = useTranslation();
   const [showFail, setShowFail] = useState(false);
   const [failReason, setFailReason] = useState("customer_unavailable");
   const [failNotes, setFailNotes] = useState("");
@@ -147,7 +159,7 @@ function WorkflowTimeline({
     return (
       <div className="text-xs text-text-muted italic font-medium">
         {status === "delivered"
-          ? "✓ Completed"
+          ? `✓ ${t("order.completed")}`
           : `✗ ${status.replace("_", " ").replace(/\b\w/g, (l) => l.toUpperCase())}`}
       </div>
     );
@@ -166,9 +178,9 @@ function WorkflowTimeline({
   const handleAction = async () => {
     if (!onStatusChange) return;
     if (step.nextStatus === "delivered") {
-      if (!confirm("Mark order as Delivered?")) return;
+      if (!confirm(t("order.confirmDeliveredPrompt"))) return;
     } else if (step.nextStatus === "picked_up") {
-      if (!confirm("Confirm Pickup?")) return;
+      if (!confirm(t("order.confirmPickupPrompt"))) return;
     }
     await onStatusChange(step.nextStatus);
   };
@@ -196,7 +208,7 @@ function WorkflowTimeline({
             disabled={isAdvancing}
             className="min-h-[48px] px-4 text-xs sm:text-sm font-semibold"
           >
-            {step.label}
+            {WORKFLOW_LABEL_KEYS[step.label] ? t(WORKFLOW_LABEL_KEYS[step.label]) : step.label}
           </PremiumButton>
         )}
         {variant === "delivery" && status === "out_for_delivery" && (
@@ -206,7 +218,7 @@ function WorkflowTimeline({
             onClick={() => setShowFail(!showFail)}
             className="min-h-[48px] px-4 text-xs sm:text-sm font-semibold"
           >
-            ✗ Failed
+            ✗ {t("order.failed")}
           </PremiumButton>
         )}
         {variant === "delivery" &&
@@ -219,7 +231,7 @@ function WorkflowTimeline({
               disabled={isAdvancing}
               className="min-h-[48px] px-4 text-xs sm:text-sm font-semibold"
             >
-              ↩ Returned
+              ↩ {t("order.returned")}
             </PremiumButton>
           )}
       </div>
@@ -340,9 +352,9 @@ export function OrderCard({
 
   const handleStatusChange = onStatusChange
     ? (
-        newStatus: OrderStatus,
-        extra?: { reasonCode: string; notes?: string },
-      ) => onStatusChange(order.id, newStatus, extra)
+      newStatus: OrderStatus,
+      extra?: { reasonCode: string; notes?: string },
+    ) => onStatusChange(order.id, newStatus, extra)
     : undefined;
 
   return (
@@ -509,7 +521,7 @@ export function OrderCard({
             </span>
           )}
           {order.deliveryPartnerId &&
-          order.deliveryPartnerId === currentDeliveryPartnerId ? (
+            order.deliveryPartnerId === currentDeliveryPartnerId ? (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-success-subtle text-success border border-success/20">
               Assigned to You
             </span>

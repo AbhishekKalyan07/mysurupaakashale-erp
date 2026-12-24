@@ -17,11 +17,13 @@ interface PauseSubscriptionModalProps {
 }
 
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
 
 export function PauseSubscriptionModal({
   subscription,
   onClose,
 }: PauseSubscriptionModalProps) {
+  const { t } = useTranslation();
   const [updating, setUpdating] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -106,10 +108,10 @@ export function PauseSubscriptionModal({
           </div>
           <div>
             <h2 id={titleId} className="text-xl font-bold font-serif text-ink-900">
-              Pause Subscription
+              {t("customer.pauseSubscription")}
             </h2>
             <p className="text-xs text-ink-600">
-              Select dates to pause your meal deliveries
+              {t("customer.modal.pauseSubDesc")}
             </p>
           </div>
         </div>
@@ -123,8 +125,7 @@ export function PauseSubscriptionModal({
         <form onSubmit={handlePauseSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-ink-700 mb-1.5 font-sans uppercase tracking-wider flex items-center gap-1.5">
-              <Calendar size={14} className="text-emerald-600" /> Pause Start
-              Date
+              <Calendar size={14} className="text-emerald-600" /> {t("customer.modal.pauseStartDate")}
             </label>
             <input
               type="date"
@@ -138,8 +139,7 @@ export function PauseSubscriptionModal({
 
           <div>
             <label className="block text-xs font-bold text-ink-700 mb-1.5 font-sans uppercase tracking-wider flex items-center gap-1.5">
-              <Calendar size={14} className="text-emerald-600" /> Pause End Date
-              (Optional)
+              <Calendar size={14} className="text-emerald-600" /> {t("customer.modal.pauseEndDate")}
             </label>
             <input
               type="date"
@@ -160,14 +160,14 @@ export function PauseSubscriptionModal({
               className="flex-1 font-sans font-bold min-h-[44px]"
               onClick={onClose}
             >
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               type="submit"
               className="flex-1 font-sans font-bold min-h-[44px]"
               isLoading={updating}
             >
-              Confirm Pause
+              {t("customer.modal.confirmPause")}
             </Button>
           </div>
         </form>

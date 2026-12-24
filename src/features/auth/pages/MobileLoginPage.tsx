@@ -20,6 +20,8 @@ import { MobileAuthLayout } from "../components/MobileAuthLayout";
 import { DevLoginWidget } from "../components/__dev__/DevLoginWidget";
 import type { LoginFormValues } from "../types/auth.types";
 import { useAuth } from "../hooks/useAuth";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
 
 const loginSchema = z.object({
   email: z
@@ -32,6 +34,7 @@ const loginSchema = z.object({
 });
 
 export function MobileLoginPage() {
+  const { t } = useTranslation();
   const location = useLocation();
   const { error: globalAuthError } = useAuth();
   const [formError, setFormError] = useState<string | null>(null);
@@ -106,6 +109,9 @@ export function MobileLoginPage() {
     <MobileAuthLayout>
       {/* NEW FROSTED GLASS CARD WRAPPER */}
       <div className="w-full bg-white/40 p-5 rounded-[24px] backdrop-blur-sm border border-white/60 shadow-[0_8px_30px_rgb(0,0,0,0.04)] animate-in fade-in duration-500">
+        <div className="flex justify-end mb-2">
+          <LanguageSwitcher compact />
+        </div>
         {forgotPasswordMode ? (
           <form
             onSubmit={handleResetPassword}
@@ -114,10 +120,10 @@ export function MobileLoginPage() {
           >
             <div>
               <h1 className="font-display text-2xl font-bold text-[#2c150c] tracking-tight">
-                Reset password
+                {t("auth.resetPassword")}
               </h1>
               <p className="mt-1 text-sm text-[#6e584f] font-medium">
-                Enter your email and we'll send a reset link.
+                {t("auth.resetSubtitle")}
               </p>
             </div>
 
@@ -128,8 +134,8 @@ export function MobileLoginPage() {
                 </div>
                 <input
                   type="email"
-                  aria-label="Email address for password reset"
-                  placeholder="Email address"
+                  aria-label={t("auth.email")}
+                  placeholder={t("auth.email")}
                   required
                   autoCapitalize="none"
                   autoCorrect="off"
@@ -157,7 +163,7 @@ export function MobileLoginPage() {
               {resetLoading ? (
                 <span className="animate-spin h-5 w-5 border-2 border-white/30 border-t-white rounded-full" />
               ) : (
-                "Send reset link"
+                t("auth.sendResetLink")
               )}
             </button>
 
@@ -178,7 +184,7 @@ export function MobileLoginPage() {
               }}
               className="mt-2 w-full text-center text-sm font-semibold text-[#5c1417] hover:underline"
             >
-              Back to sign in
+              {t("auth.backToSignIn")}
             </button>
           </form>
         ) : (
@@ -189,13 +195,13 @@ export function MobileLoginPage() {
           >
             <div>
               <h1 className="font-display text-[28px] font-bold text-[#2c150c] tracking-tight leading-none flex items-center gap-2">
-                Welcome back{" "}
+                {t("auth.welcomeBack")}{" "}
                 <span className="text-2xl" aria-hidden="true">
                   👋
                 </span>
               </h1>
               <p className="mt-1.5 text-sm text-[#6e584f] font-medium">
-                Sign in to manage today's tiffin.
+                {t("auth.tiffinSubtitle")}
               </p>
             </div>
 
@@ -207,8 +213,8 @@ export function MobileLoginPage() {
                   </div>
                   <input
                     type="email"
-                    aria-label="Email address"
-                    placeholder="Email address"
+                    aria-label={t("auth.email")}
+                    placeholder={t("auth.email")}
                     autoComplete="email"
                     required
                     autoCapitalize="none"
@@ -231,8 +237,8 @@ export function MobileLoginPage() {
                   </div>
                   <input
                     type={showPassword ? "text" : "password"}
-                    aria-label="Password"
-                    placeholder="Password"
+                    aria-label={t("auth.password")}
+                    placeholder={t("auth.password")}
                     autoComplete="current-password"
                     required
                     className="h-12 w-full rounded-xl border border-[#e8ded2] bg-white pl-11 pr-10 text-sm text-[#2c150c] placeholder:text-[#8c746a] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417]"
@@ -266,7 +272,7 @@ export function MobileLoginPage() {
                 }}
                 className="text-xs font-semibold text-[#5c1417] hover:underline py-1 px-1 flex items-center"
               >
-                Forgot password?
+                {t("auth.forgotPassword")}
               </button>
             </div>
 
@@ -287,14 +293,14 @@ export function MobileLoginPage() {
               {isSubmitting ? (
                 <span className="animate-spin h-5 w-5 border-2 border-white/30 border-t-white rounded-full" />
               ) : (
-                "Sign in"
+                t("auth.signIn")
               )}
             </button>
 
             <div className="relative flex items-center justify-center w-full my-2">
               <div className="w-full border-t border-[#e8ded2]" />
               <span className="absolute bg-[#fbf5ed] px-3 text-[10px] font-bold text-[#5a4a44] uppercase tracking-widest rounded-full">
-                Or
+                {t("auth.or")}
               </span>
             </div>
 
@@ -330,18 +336,18 @@ export function MobileLoginPage() {
                       d="M12 24c3.24 0 5.955-1.073 7.94-2.918l-3.83-3.073c-1.077.727-2.463 1.163-4.11 1.163a7.08 7.08 0 0 1-6.734-4.856l-4.21 2.388C2.805 20.967 7.03 24 12 24z"
                     />
                   </svg>
-                  Sign in with Google
+                  {t("auth.signInWithGoogle")}
                 </>
               )}
             </button>
 
             <p className="mt-2 text-center text-sm text-[#6e584f] font-medium">
-              New to Mysuru Paakashale?{" "}
+              {t("auth.newToApp")}{" "}
               <Link
                 to="/signup"
                 className="font-bold text-[#5c1417] hover:underline"
               >
-                Create Account
+                {t("auth.createAccount")}
               </Link>
             </p>
           </form>
@@ -350,19 +356,19 @@ export function MobileLoginPage() {
         <DevLoginWidget />
 
         <p className="mt-5 text-[10px] text-[#5a4a44] text-center">
-          By continuing, you agree to our{" "}
+          {t("auth.termsPrefix")}{" "}
           <Link
             to="/terms"
             className="font-semibold text-[#5c1417] hover:underline"
           >
-            Terms of Service
+            {t("auth.terms")}
           </Link>{" "}
-          and{" "}
+          {t("auth.and")}{" "}
           <Link
             to="/privacy"
             className="font-semibold text-[#5c1417] hover:underline"
           >
-            Privacy Policy
+            {t("auth.privacy")}
           </Link>
           .
         </p>

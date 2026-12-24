@@ -12,6 +12,8 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { APP_CONFIG } from "@/shared/config/appConfig";
 import type { OrderStatus } from "@/shared/types";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 function getDefaultMealType(): string {
   const formatter = getCachedDateTimeFormatter("en-US", {
@@ -29,6 +31,7 @@ function getDefaultMealType(): string {
 }
 
 export function DeliveryPartnerPage() {
+  const { t } = useTranslation();
   const { firebaseUser, profile, role } = useAuth();
   const today = getTodayInTimezone();
   const [activeMeal, setActiveMeal] = useState<string>(getDefaultMealType());
@@ -52,7 +55,7 @@ export function DeliveryPartnerPage() {
   const assignedZones =
     profile?.role === "delivery_partner" && profile.zoneIds?.length > 0
       ? profile.zoneIds.map((id: string) => zoneMap.get(id) || id).join(", ")
-      : "None";
+      : t("common.none");
 
   const uniqueCustomersToday = new Set(orders.map((o) => o.customerId)).size;
 
@@ -100,11 +103,14 @@ export function DeliveryPartnerPage() {
       <div>
         <h1 className="font-display text-2xl font-bold text-ink-900 flex items-center gap-2">
           <Truck className="text-leaf-600" />
-          My Delivery Route
+          {t("delivery.myRoute")}
         </h1>
         <p className="text-sm text-ink-500 font-sans mt-1">
-          {today} | {orders?.length || 0} assigned orders |{" "}
-          {uniqueCustomersToday} unique customers
+          {t("delivery.routeStats", {
+            date: today,
+            orders: orders?.length || 0,
+            customers: uniqueCustomersToday,
+          })}
         </p>
         {profile?.role === "delivery_partner" && (
           <div className="mt-4 p-3.5 bg-primary/10 border border-primary/20 rounded-xl flex items-center gap-3 shadow-sm animate-in fade-in zoom-in-95 duration-300">
@@ -113,7 +119,7 @@ export function DeliveryPartnerPage() {
             </div>
             <div>
               <p className="text-xs text-primary/80 font-bold uppercase tracking-wider mb-0.5">
-                Assigned Zones
+                {t("delivery.assignedZones")}
               </p>
               <p className="text-lg font-display font-bold text-primary-dark">
                 {assignedZones}
@@ -128,20 +134,21 @@ export function DeliveryPartnerPage() {
           <button
             key={meal}
             onClick={() => setActiveMeal(meal)}
-            className={`min-h-[44px] px-4 py-2.5 rounded-full font-bold text-sm flex-shrink-0 transition-colors ${
-              activeMeal === meal
+            className={`min-h-[44px] px-4 py-2.5 rounded-full font-bold text-sm flex-shrink-0 transition-colors ${activeMeal === meal
                 ? "bg-ink-900 text-white"
                 : "bg-surface-2 text-ink-500 border border-border hover:bg-surface-3"
-            }`}
+              }`}
           >
-            {meal.charAt(0).toUpperCase() + meal.slice(1)} Route
+            {t("delivery.mealRoute", {
+              meal: t(`meal.${meal}` as TranslationKey),
+            })}
           </button>
         ))}
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <div className="bg-surface rounded-xl p-3 border border-border">
-          <p className="text-xs text-text-muted font-medium">Pending</p>
+          <p className="text-xs text-text-muted font-medium">{t("status.pending")}</p>
           <p className="text-lg font-bold text-text">
             {
               orders.filter(
@@ -158,14 +165,14 @@ export function DeliveryPartnerPage() {
           </p>
         </div>
         <div className="bg-success-subtle rounded-xl p-3 border border-success/20">
-          <p className="text-xs text-success-dark font-medium">Delivered</p>
+          <p className="text-xs text-success-dark font-medium">{t("status.delivered")}</p>
           <p className="text-lg font-bold text-success-dark">
             {orders.filter((o) => o.status === "delivered").length}
           </p>
         </div>
         <div className="bg-danger-subtle rounded-xl p-3 border border-danger/20">
           <p className="text-xs text-danger-dark font-medium">
-            Failed / Returned
+            {t("delivery.failedReturned")}
           </p>
           <p className="text-lg font-bold text-danger-dark">
             {
@@ -199,9 +206,9 @@ export function DeliveryPartnerPage() {
         const NEXT_STEP_LABEL: Partial<
           Record<string, { label: string; next: OrderStatus }>
         > = {
-          ready_for_pickup: { label: "Confirm Pickup", next: "picked_up" },
-          picked_up: { label: "Start Delivery", next: "out_for_delivery" },
-          out_for_delivery: { label: "Mark as Delivered", next: "delivered" },
+          ready_for_pickup: { label: t("order.confirmPickup"), next: "picked_up" },
+          picked_up: { label: t("order.startDelivery"), next: "out_for_delivery" },
+          out_for_delivery: { label: t("order.markDelivered"), next: "delivered" },
         };
         const nextActiveStop = orders.find((o) =>
           Boolean(NEXT_STEP_LABEL[o.status]),
@@ -215,10 +222,10 @@ export function DeliveryPartnerPage() {
           <div className="sticky bottom-[calc(60px+env(safe-area-inset-bottom,0px)+8px)] lg:bottom-4 z-30 bg-card/95 backdrop-blur-md border border-border-strong rounded-2xl p-3 shadow-lg flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
-                Next Active Stop
+                {t("delivery.nextActiveStop")}
               </p>
               <p className="text-sm font-bold text-primary truncate">
-                {nextActiveStop.customerName || "Customer"}
+                {nextActiveStop.customerName || t("delivery.customerName")}
               </p>
             </div>
             <Button
@@ -232,13 +239,13 @@ export function DeliveryPartnerPage() {
               onClick={() => {
                 if (
                   nextActiveMeta.next === "delivered" &&
-                  !window.confirm("Mark order as Delivered?")
+                  !window.confirm(t("order.confirmDeliveredPrompt"))
                 ) {
                   return;
                 }
                 if (
                   nextActiveMeta.next === "picked_up" &&
-                  !window.confirm("Confirm Pickup?")
+                  !window.confirm(t("order.confirmPickupPrompt"))
                 ) {
                   return;
                 }

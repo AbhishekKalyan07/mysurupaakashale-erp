@@ -22,6 +22,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { format } from "date-fns";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
 import type {
   ManualPayment,
   ManualPaymentStatus,
@@ -382,6 +383,7 @@ export function PaymentHistoryPage() {
 
   // Payment calculations
   const paymentList = payments || [];
+  const { t } = useTranslation();
   const verified = paymentList.filter((p) => p.status === "verified").length;
   const pending = paymentList.filter((p) => p.status === "pending").length;
   const rejected = paymentList.filter((p) => p.status === "rejected").length;
@@ -392,9 +394,11 @@ export function PaymentHistoryPage() {
         <div className="mb-8">
           <h1 className="text-3xl font-display text-primary font-bold">
             Billing & Payments
+            {t("customer.billingAndPayments")}
           </h1>
           <p className="text-text-muted mt-2 font-sans font-medium">
             View your monthly invoices, outstanding dues, and submitted payment receipts.
+            {t("customer.billingSubtitle")}
           </p>
         </div>
 
@@ -402,14 +406,14 @@ export function PaymentHistoryPage() {
         <div className="flex border-b border-primary/15 gap-8 mb-6">
           <button
             onClick={() => setActiveTab("invoices")}
-            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "invoices"
+            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${activeTab === "invoices"
                 ? "border-primary text-primary"
                 : "border-transparent text-text-muted hover:text-stone-800"
-            }`}
+              }`}
           >
             <FileText size={16} />
             <span>Monthly Invoices</span>
+            <span>{t("customer.monthlyInvoices")}</span>
             {dueInvoices.length > 0 ? (
               <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
                 {dueInvoices.length} Due
@@ -422,14 +426,14 @@ export function PaymentHistoryPage() {
           </button>
           <button
             onClick={() => setActiveTab("payments")}
-            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "payments"
+            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${activeTab === "payments"
                 ? "border-primary text-primary"
                 : "border-transparent text-text-muted hover:text-stone-800"
-            }`}
+              }`}
           >
             <Receipt size={16} />
             <span>Submitted Payments</span>
+            <span>{t("customer.submittedPayments")}</span>
             {paymentList.length > 0 && (
               <span className="bg-primary/10 text-primary text-[10px] font-bold px-2 py-0.5 rounded-full">
                 {paymentList.length}

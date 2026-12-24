@@ -15,6 +15,7 @@ import { getModifiableMeals } from "@/shared/utils/dateUtils";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { XCircle } from "lucide-react";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
 
 interface ResumeDeliveryModalProps {
   subscription: Subscription;
@@ -27,6 +28,7 @@ export function ResumeDeliveryModal({
   onClose,
   nowOverride,
 }: ResumeDeliveryModalProps) {
+  const { t } = useTranslation();
   const cardRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
@@ -183,20 +185,19 @@ export function ResumeDeliveryModal({
           id={titleId}
           className="text-xl font-bold font-serif text-ink-900 mb-2"
         >
-          Resume Subscription
+          {t("customer.modal.resumeSubTitle")}
         </h2>
         <p className="text-sm font-sans text-ink-600 mb-6">
-          When would you like your meal deliveries to restart?
+          {t("customer.modal.resumeSubDesc")}
         </p>
 
         <div className="space-y-4 mb-4">
           {canResumeToday && (
             <label
-              className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
-                resumeDate === "today"
+              className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${resumeDate === "today"
                   ? "border-emerald-600 bg-emerald-50/20"
                   : "border-rice-300"
-              }`}
+                }`}
             >
               <div className="flex items-start gap-3">
                 <input
@@ -208,7 +209,7 @@ export function ResumeDeliveryModal({
                 />
                 <div>
                   <h4 className="font-sans font-bold text-ink-900 text-sm">
-                    Resume Today
+                    {t("customer.modal.resumeToday")}
                   </h4>
                   <div className="text-ink-500 text-xs mt-1 space-y-1">
                     <p>
@@ -239,11 +240,10 @@ export function ResumeDeliveryModal({
           )}
 
           <label
-            className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${
-              resumeDate === "tomorrow" || !canResumeToday
+            className={`block p-4 rounded-xl border-2 cursor-pointer transition-all ${resumeDate === "tomorrow" || !canResumeToday
                 ? "border-emerald-600 bg-emerald-50/20"
                 : "border-rice-300"
-            }`}
+              }`}
           >
             <div className="flex items-start gap-3">
               <input
@@ -256,7 +256,7 @@ export function ResumeDeliveryModal({
               />
               <div>
                 <h4 className="font-sans font-bold text-ink-900 text-sm">
-                  Resume Tomorrow
+                  {t("customer.modal.resumeTomorrow")}
                 </h4>
                 <p className="text-ink-500 text-xs mt-1">
                   Deliveries will restart automatically starting tomorrow morning.
@@ -273,19 +273,19 @@ export function ResumeDeliveryModal({
           <div className="grid grid-cols-3 gap-2 text-center text-xs">
             <div className="bg-white p-1.5 rounded border border-rice-200">
               <div className="font-medium text-ink-500 text-[10px] uppercase">
-                Breakfast
+                {t("meal.breakfast")}
               </div>
               <div className="font-bold text-ink-900">{cutoffs.breakfast} IST</div>
             </div>
             <div className="bg-white p-1.5 rounded border border-rice-200">
               <div className="font-medium text-ink-500 text-[10px] uppercase">
-                Lunch
+                {t("meal.lunch")}
               </div>
               <div className="font-bold text-ink-900">{cutoffs.lunch} IST</div>
             </div>
             <div className="bg-white p-1.5 rounded border border-rice-200">
               <div className="font-medium text-ink-500 text-[10px] uppercase">
-                Dinner
+                {t("meal.dinner")}
               </div>
               <div className="font-bold text-ink-900">{cutoffs.dinner} IST</div>
             </div>
@@ -298,7 +298,7 @@ export function ResumeDeliveryModal({
             className="flex-1 font-sans min-h-[44px]"
             onClick={onClose}
           >
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button
             className="flex-1 font-sans min-h-[44px]"
@@ -309,7 +309,7 @@ export function ResumeDeliveryModal({
               (resumeDate === "today" && (!canResumeToday || resumedMealsToday.length === 0))
             }
           >
-            Confirm Resume
+            {t("customer.modal.confirmResume")}
           </Button>
         </div>
       </Card>

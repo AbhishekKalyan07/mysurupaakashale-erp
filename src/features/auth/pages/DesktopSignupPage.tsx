@@ -12,6 +12,8 @@ import {
 } from "../services/authService";
 import { DesktopAuthLayout } from "../components/DesktopAuthLayout";
 import type { SignupFormValues } from "../types/auth.types";
+import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
 
 interface ExtendedSignupFormValues extends SignupFormValues {
   agreed: boolean;
@@ -45,6 +47,7 @@ const signupSchema = z
   });
 
 export function DesktopSignupPage() {
+  const { t } = useTranslation();
   const location = useLocation();
   const [formError, setFormError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -109,6 +112,9 @@ export function DesktopSignupPage() {
   return (
     <DesktopAuthLayout>
       <div className="w-full bg-white p-6 md:p-8 rounded-[32px] border border-[#e8ded2] shadow-[0_8px_30px_rgb(0,0,0,0.06)] animate-in fade-in duration-500">
+        <div className="flex justify-end mb-2">
+          <LanguageSwitcher compact />
+        </div>
         <form
           onSubmit={handleSubmit(onSubmit)}
           noValidate
@@ -116,10 +122,10 @@ export function DesktopSignupPage() {
         >
           <div>
             <h1 className="font-display text-3xl font-bold text-[#2c150c] tracking-tight leading-none">
-              Create Account
+              {t("auth.createAccount")}
             </h1>
             <p className="text-[15px] text-[#6e584f] font-medium mt-1">
-              Join thousands enjoying homemade food
+              {t("auth.joinTagline")}
             </p>
           </div>
 
@@ -129,7 +135,7 @@ export function DesktopSignupPage() {
                 <User className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5a4a44] w-5 h-5" />
                 <input
                   type="text"
-                  placeholder="Full Name"
+                  placeholder={t("auth.fullName")}
                   className="h-11 w-full rounded-xl border border-[#e8ded2] bg-white pl-12 pr-4 text-[15px] text-[#2c150c] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417] transition-all"
                   {...register("fullName")}
                 />
@@ -148,7 +154,7 @@ export function DesktopSignupPage() {
                   type="email"
                   autoCapitalize="none"
                   autoCorrect="off"
-                  placeholder="Email address"
+                  placeholder={t("auth.email")}
                   className="lowercase h-11 w-full rounded-xl border border-[#e8ded2] bg-white pl-12 pr-4 text-[15px] text-[#2c150c] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417] transition-all"
                   {...register("email")}
                 />
@@ -165,7 +171,7 @@ export function DesktopSignupPage() {
                 <Phone className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5a4a44] w-5 h-5" />
                 <input
                   type="tel"
-                  placeholder="Mobile number"
+                  placeholder={t("auth.phoneNumber")}
                   className="h-11 w-full rounded-xl border border-[#e8ded2] bg-white pl-12 pr-4 text-[15px] text-[#2c150c] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417] transition-all"
                   {...register("phone")}
                 />
@@ -182,7 +188,7 @@ export function DesktopSignupPage() {
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5a4a44] w-5 h-5" />
                 <input
                   type={showPassword ? "text" : "password"}
-                  placeholder="Password"
+                  placeholder={t("auth.password")}
                   className="h-11 w-full rounded-xl border border-[#e8ded2] bg-white pl-12 pr-12 text-[15px] text-[#2c150c] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417] transition-all"
                   {...register("password")}
                 />
@@ -207,7 +213,7 @@ export function DesktopSignupPage() {
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-[#5a4a44] w-5 h-5" />
                 <input
                   type={showConfirmPassword ? "text" : "password"}
-                  placeholder="Confirm Password"
+                  placeholder={t("auth.confirmPassword")}
                   className="h-11 w-full rounded-xl border border-[#e8ded2] bg-white pl-12 pr-12 text-[15px] text-[#2c150c] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417] transition-all"
                   {...register("confirmPassword")}
                 />
@@ -243,19 +249,19 @@ export function DesktopSignupPage() {
               {...register("agreed")}
             />
             <span className="leading-tight">
-              I agree to the{" "}
+              {t("auth.agreePrefix")}{" "}
               <Link
                 to="/terms"
                 className="font-bold text-[#5c1417] hover:underline"
               >
-                Terms of Service
+                {t("auth.terms")}
               </Link>{" "}
               &{" "}
               <Link
                 to="/privacy"
                 className="font-bold text-[#5c1417] hover:underline"
               >
-                Privacy Policy
+                {t("auth.privacy")}
               </Link>
             </span>
           </label>
@@ -279,14 +285,14 @@ export function DesktopSignupPage() {
             {isSubmitting ? (
               <span className="animate-spin h-5 w-5 border-2 border-white/30 border-t-white rounded-full" />
             ) : (
-              "Create Account"
+              t("auth.createAccount")
             )}
           </button>
 
           <div className="relative flex items-center justify-center w-full my-1">
             <div className="w-full border-t border-[#e8ded2]" />
             <span className="absolute bg-[#f9f1e8] px-4 py-0.5 text-xs font-bold text-[#5a4a44] uppercase tracking-widest rounded-full">
-              Or
+              {t("auth.or")}
             </span>
           </div>
 
@@ -318,19 +324,19 @@ export function DesktopSignupPage() {
                     d="M12 24c3.24 0 5.955-1.073 7.94-2.918l-3.83-3.073c-1.077.727-2.463 1.163-4.11 1.163a7.08 7.08 0 0 1-6.734-4.856l-4.21 2.388C2.805 20.967 7.03 24 12 24z"
                   />
                 </svg>
-                Create account using Google
+                {t("auth.googleSignUp")}
               </>
             )}
           </button>
         </form>
 
         <p className="mt-3 text-center text-[15px] text-[#6e584f] font-medium">
-          Already have an account?{" "}
+          {t("auth.alreadyHaveAccount")}{" "}
           <Link
             to="/login"
             className="font-bold text-[#5c1417] hover:underline"
           >
-            Sign In
+            {t("auth.signIn")}
           </Link>
         </p>
       </div>
