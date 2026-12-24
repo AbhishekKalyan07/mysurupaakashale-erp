@@ -105,7 +105,7 @@ export function SubscriptionDetailsPage() {
   if (hasError) {
     return (
       <ErrorState
-        title="Error loading details"
+        title={t("customer.errorLoadingDetails")}
         description="We couldn't load your subscription details. Please try again."
         onRetry={() => {
           refetchSub();
@@ -120,7 +120,7 @@ export function SubscriptionDetailsPage() {
       <div className="max-w-4xl mx-auto px-4 py-12">
         <EmptyState
           icon={<Compass size={40} className="text-ink-500" />}
-          title="No Active Subscription"
+          title={t("customer.noActiveSubTitle")}
           description="You don't have an active or pending meal plan subscription right now."
           action={
             <div className="flex gap-3 mt-4 w-full sm:w-auto">
@@ -173,7 +173,7 @@ export function SubscriptionDetailsPage() {
           "@/shared/services/business/subscriptionService"
         );
         await subscriptionService.rejectSubscription(subscription);
-        toast.success("Subscription cancelled and final usage settled.");
+        toast.success(t("customer.toast.subCancelled"));
       } else if (action === "resume") {
         const { subscriptionService } = await import(
           "@/shared/services/business/subscriptionService"
@@ -262,12 +262,12 @@ export function SubscriptionDetailsPage() {
         });
         queryClient.invalidateQueries({ queryKey: ["todaysOrders"] });
         queryClient.invalidateQueries({ queryKey: ["orders"] });
-        toast.success("Subscription resumed successfully.");
+        toast.success(t("customer.toast.subResumed"));
       } else {
         await subscriptionRepository.update(subscription.id, {
           status: "pending_payment",
         });
-        toast.success("Subscription set to renew. Please proceed to payment.");
+        toast.success(t("customer.toast.subRenewQueued"));
       }
       queryClient.invalidateQueries({
         queryKey: queryKeys.subscriptions.active(subscription.customerId),
@@ -277,7 +277,7 @@ export function SubscriptionDetailsPage() {
       });
     } catch (err: unknown) {
       console.error("Failed to update subscription status:", err);
-      toast.error(extractErrorMessage(err, "Failed to update subscription."));
+      toast.error(extractErrorMessage(err, t("customer.toast.subUpdateFailed")));
     } finally {
       setUpdating(false);
     }
@@ -412,18 +412,21 @@ export function SubscriptionDetailsPage() {
           <div>
             <h2 className="text-ink-900 font-bold font-sans text-sm">
               {subscription.status === "paused"
-                ? "Subscription Paused"
-                : "Pause Scheduled"}
+                ? t("customer.subscriptionPaused")
+                : t("customer.pauseScheduled")}
             </h2>
             <p className="text-ink-600 font-sans text-xs mt-0.5">
               {subscription.status === "paused"
-                ? "Your subscription is currently paused."
-                : `Your subscription is scheduled to pause on ${subscription.pauseStartDate}.`}
+                ? t("customer.subPausedDesc")
+                : t("customer.subPauseScheduledDesc", {
+                    date: subscription.pauseStartDate,
+                  })}
               {subscription.pauseEndDate && (
                 <span>
                   {" "}
-                  Deliveries will automatically resume on the day after{" "}
-                  <strong>{subscription.pauseEndDate}</strong>.
+                  {t("customer.subAutoResumeNote", {
+                    date: subscription.pauseEndDate,
+                  })}
                 </span>
               )}
             </p>
@@ -439,8 +442,8 @@ export function SubscriptionDetailsPage() {
             className="w-full sm:w-auto sm:ml-auto text-xs px-4 py-2 font-sans font-semibold"
           >
             {subscription.status === "paused"
-              ? "Resume Now"
-              : "Cancel Scheduled Pause"}
+              ? t("customer.resumeNow")
+              : t("customer.cancelScheduledPause")}
           </Button>
         </Card>
       )}
@@ -672,8 +675,12 @@ export function SubscriptionDetailsPage() {
                     onClick={() => {
                       const nextAutoRenew = subscription.autoRenew === false;
                       setConfirmAction({
-                        title: `${nextAutoRenew ? "Enable" : "Disable"} Auto-Renew`,
-                        message: `Are you sure you want to ${nextAutoRenew ? "enable" : "disable"} auto-renew?`,
+                        title: nextAutoRenew
+                          ? t("customer.enableAutoRenewTitle")
+                          : t("customer.disableAutoRenewTitle"),
+                        message: nextAutoRenew
+                          ? t("customer.enableAutoRenewConfirm")
+                          : t("customer.disableAutoRenewConfirm"),
                         variant: "primary",
                         onConfirm: async () => {
                           try {
@@ -687,13 +694,15 @@ export function SubscriptionDetailsPage() {
                               ),
                             });
                             toast.success(
-                              `Auto-renew ${nextAutoRenew ? "enabled" : "disabled"}`,
+                              nextAutoRenew
+                                ? t("customer.toast.autoRenewEnabled")
+                                : t("customer.toast.autoRenewDisabled"),
                             );
                           } catch (err: unknown) {
                             toast.error(
                               extractErrorMessage(
                                 err,
-                                "Failed to update auto-renew status",
+                                t("customer.toast.autoRenewFailed"),
                               ),
                             );
                           }
@@ -703,7 +712,7 @@ export function SubscriptionDetailsPage() {
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${subscription.autoRenew !== false ? "bg-emerald-600" : "bg-rice-300"}`}
                     role="switch"
                     aria-checked={subscription.autoRenew !== false}
-                    aria-label="Toggle Auto-Renew"
+                    aria-label={t("customer.toggleAutoRenew")}
                   >
                     <span
                       aria-hidden="true"
@@ -713,12 +722,12 @@ export function SubscriptionDetailsPage() {
                 </div>
                 <div>
                   <h3 className="font-sans font-bold text-ink-800 text-sm">
-                    Auto-Renew
+                    {t("customer.autoRenew")}
                   </h3>
                   <p className="text-ink-500 text-[10px] font-sans mt-0.5">
                     {subscription.autoRenew !== false
-                      ? "Your subscription will renew automatically."
-                      : "Subscription will expire at cycle end."}
+                      ? t("customer.autoRenewOnDesc")
+                      : t("customer.autoRenewOffDesc")}
                   </p>
                 </div>
               </div>

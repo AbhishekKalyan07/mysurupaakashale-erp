@@ -67,11 +67,11 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
           }
         }
       }
-      toast.success("Meal cancellation recorded for today.");
+      toast.success(t("customer.toast.cancelRecorded"));
       onClose();
     } catch (err: any) {
       console.error("Failed to cancel today:", err);
-      toast.error(extractErrorMessage(err, "Failed to cancel today."));
+      toast.error(extractErrorMessage(err, t("customer.toast.cancelFailed")));
     }
   };
 
@@ -222,7 +222,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
             <input
               type="text"
               value={reason}
-              placeholder="e.g. Eating out"
+              placeholder={t("customer.modal.eatingOutPlaceholder")}
               onChange={(e) => setReason(e.target.value)}
               className="w-full border border-primary/20 rounded-xl px-4 py-3 text-sm font-sans mb-8 bg-background text-primary focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold shadow-sm placeholder:text-text-muted/50"
             />

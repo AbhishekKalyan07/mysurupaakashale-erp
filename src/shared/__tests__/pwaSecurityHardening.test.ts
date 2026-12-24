@@ -181,14 +181,14 @@ describe("PWA Security & Hardening Suite", () => {
       }
     });
 
-    it("confirms index.html references /pwa-install-prompt.js synchronously in <head>", async () => {
+    it("confirms index.html references /pwa-install-prompt.js with defer in <head>", async () => {
       const fs = await import("fs");
       const path = await import("path");
       const html = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
 
-      expect(html).toContain('<script src="/pwa-install-prompt.js"></script>');
-      // Must not be deferred or async to avoid race conditions capturing beforeinstallprompt
-      expect(html).not.toMatch(/<script[^>]*src="\/pwa-install-prompt\.js"[^>]*(async|defer)/i);
+      expect(html).toContain('<script src="/pwa-install-prompt.js" defer></script>');
+      // Must not be async so execution order before module scripts is preserved
+      expect(html).not.toMatch(/<script[^>]*src="\/pwa-install-prompt\.js"[^>]*async/i);
     });
 
     it("confirms public/pwa-install-prompt.js exists and correctly implements beforeinstallprompt and appinstalled behavior", async () => {

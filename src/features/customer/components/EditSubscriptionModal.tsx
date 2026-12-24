@@ -117,18 +117,18 @@ export function EditSubscriptionModal({
       queryClient.invalidateQueries({
         queryKey: queryKeys.subscriptions.active(subscription.customerId),
       });
-      toast.success("Subscription updated successfully.");
+      toast.success(t("customer.toast.subUpdated"));
       onClose();
     },
     onError: (err: unknown) => {
-      toast.error(extractErrorMessage(err, "Failed to update subscription."));
+      toast.error(extractErrorMessage(err, t("customer.toast.subUpdateFailed")));
     },
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasChanges) {
-      toast.success("No changes to save.");
+      toast.success(t("customer.toast.noChanges"));
       onClose();
       return;
     }
@@ -149,7 +149,7 @@ export function EditSubscriptionModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close dialog"
+          aria-label={t("common.close")}
           className="absolute top-2 right-2 sm:top-4 sm:right-4 text-ink-500 hover:text-ink-600 min-w-[44px] min-h-[44px] flex items-center justify-center transition-colors"
         >
           <XCircle size={20} />
@@ -175,7 +175,7 @@ export function EditSubscriptionModal({
                 type="button"
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                 className="w-11 h-11 min-w-[44px] min-h-[44px] bg-white rounded-lg shadow-sm text-ink-700 font-bold flex items-center justify-center text-lg transition-colors active:bg-rice-200"
-                aria-label="Decrease quantity"
+                aria-label={t("common.decreaseQty")}
               >
                 -
               </button>
@@ -186,7 +186,7 @@ export function EditSubscriptionModal({
                 type="button"
                 onClick={() => setQuantity((q) => Math.min(10, q + 1))}
                 className="w-11 h-11 min-w-[44px] min-h-[44px] bg-white rounded-lg shadow-sm text-ink-700 font-bold flex items-center justify-center text-lg transition-colors active:bg-rice-200"
-                aria-label="Increase quantity"
+                aria-label={t("common.increaseQty")}
               >
                 +
               </button>

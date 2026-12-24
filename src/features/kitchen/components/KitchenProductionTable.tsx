@@ -238,12 +238,12 @@ export function KitchenProductionTable({
           onChange={(e) => setStatusFilter(e.target.value as any)}
           className="h-11 sm:h-9 px-3 rounded-lg border border-rice-300 bg-white text-sm focus:ring-2 focus:ring-leaf-500 outline-none w-full sm:w-auto"
         >
-          <option value="all">All Statuses</option>
-          <option value="scheduled">Scheduled</option>
-          <option value="packing">Packing</option>
-          <option value="packed">Packed</option>
-          <option value="ready_for_pickup">Ready for Pickup</option>
-          <option value="cancelled">Cancelled</option>
+          <option value="all">{t("kitchen.allStatuses")}</option>
+          <option value="scheduled">{t("status.scheduled")}</option>
+          <option value="packing">{t("status.packing")}</option>
+          <option value="packed">{t("status.packed")}</option>
+          <option value="ready_for_pickup">{t("status.ready_for_pickup")}</option>
+          <option value="cancelled">{t("status.cancelled")}</option>
         </select>
 
         {/* Area Filter */}
@@ -252,7 +252,7 @@ export function KitchenProductionTable({
           onChange={(e) => setAreaFilter(e.target.value)}
           className="h-11 sm:h-9 px-3 rounded-lg border border-rice-300 bg-white text-sm focus:ring-2 focus:ring-leaf-500 outline-none w-full sm:w-auto"
         >
-          <option value="all">All Areas</option>
+          <option value="all">{t("kitchen.allAreas")}</option>
           {uniqueAreas.map((area) => (
             <option key={area} value={area}>
               {area}
@@ -266,11 +266,11 @@ export function KitchenProductionTable({
         {filteredOrders.length === 0 ? (
           <EmptyState
             icon={<ChefHat size={40} className="text-primary/40" />}
-            title={specialNotesOnly ? "No special notes found" : "No orders found"}
+            title={specialNotesOnly ? t("kitchen.noSpecialNotes") : t("kitchen.noOrdersFound")}
             description={
               specialNotesOnly
-                ? "No active orders match the special notes filter under current criteria."
-                : "No orders match the current filters. Adjust your search or check back later."
+                ? t("kitchen.noSpecialNotesDesc")
+                : t("kitchen.noOrdersDesc")
             }
             action={
               specialNotesOnly ? (
@@ -279,7 +279,7 @@ export function KitchenProductionTable({
                   onClick={() => setSpecialNotesOnly(false)}
                   className="px-3.5 py-1.5 text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors"
                 >
-                  Clear Special Notes Filter
+                  {t("kitchen.clearSpecialNotes")}
                 </button>
               ) : undefined
             }
@@ -308,7 +308,7 @@ export function KitchenProductionTable({
                 )
                 : undefined;
               const plan =
-                order.source === "subscription" ? order.planTier : "One-Time";
+                order.source === "subscription" ? order.planTier : t("kitchen.oneTime");
 
               return (
                 <OrderCard

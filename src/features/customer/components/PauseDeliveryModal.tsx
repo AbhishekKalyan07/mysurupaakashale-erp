@@ -8,6 +8,7 @@ import { toast } from "react-hot-toast";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X } from "lucide-react";
 import { useTranslation } from "@/shared/i18n/LanguageContext";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 function isSundayDateStr(dateStr: string): boolean {
   if (!dateStr || !dateStr.includes("-")) return false;
@@ -46,7 +47,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
   const handlePause = async () => {
     if (!date || selectedMeals.length === 0) return;
     if (isSundayDateStr(date)) {
-      toast.error("Sundays are already holidays with no deliveries. Please select another date.");
+      toast.error(t("customer.toast.sundayHoliday"));
       return;
     }
     try {
@@ -56,11 +57,11 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
         mealTypes: selectedMeals,
         reason: reason || "Customer requested pause",
       });
-      toast.success("Delivery pause scheduled successfully.");
+      toast.success(t("customer.toast.pauseScheduled"));
       onClose();
     } catch (err: any) {
       console.error("Failed to pause delivery:", err);
-      toast.error(extractErrorMessage(err, "Failed to pause delivery."));
+      toast.error(extractErrorMessage(err, t("customer.toast.pauseDeliveryFailed")));
     }
   };
 
@@ -104,7 +105,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
           onChange={(e) => {
             const newDate = e.target.value;
             if (newDate && isSundayDateStr(newDate)) {
-              toast.error("Sundays are holidays with no deliveries. Please select a different date.");
+              toast.error(t("customer.toast.sundayHoliday"));
               setDate("");
               setSelectedMeals([]);
               return;
@@ -124,7 +125,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
         {date && eligibleMealsForSelected.length > 0 && (
           <div className="mb-6 bg-primary/5 p-4 rounded-xl border border-primary/10">
             <label className="block text-xs font-bold text-primary mb-3 font-sans uppercase tracking-wider">
-              Select Meals to Cancel
+              {t("customer.modal.selectMealsToCancel")}
             </label>
             <div className="space-y-3">
               {eligibleMealsForSelected.map((meal: string) => (
@@ -146,7 +147,9 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
                     }}
                     className="w-4 h-4 rounded border-primary/20 text-gold focus:ring-gold cursor-pointer"
                   />
-                  <span className="capitalize font-bold">{meal}</span>
+                  <span className="capitalize font-bold">
+                    {t(`meal.${meal}` as TranslationKey)}
+                  </span>
                 </label>
               ))}
             </div>
@@ -190,10 +193,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
                   ) : null}
                   <p className="text-xs font-sans text-text-muted">
                     {selectedMeals.length > 0 ? (
-                      <>
-                        You will only be billed for delivered meals. Cancelled
-                        meals are not included.
-                      </>
+                      <>{t("customer.modal.billedDeliveredOnly")}</>
                     ) : (
                       <span className="text-danger font-medium">
                         {t("customer.modal.selectMealToCancel")}
@@ -212,7 +212,7 @@ export function PauseDeliveryModal({ subscription, onClose, skipDay }: any) {
         <input
           type="text"
           value={reason}
-          placeholder="e.g. Out of town"
+          placeholder={t("customer.modal.outOfTownPlaceholder")}
           onChange={(e) => setReason(e.target.value)}
           className="w-full border border-primary/20 rounded-xl px-4 py-3 text-sm font-sans mb-8 bg-background text-primary focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold shadow-sm placeholder:text-text-muted/50"
         />

@@ -133,7 +133,7 @@ export function ResumeDeliveryModal({
 
         // Resume subscription immediately
         await subscriptionService.resumeSubscription(subscription);
-        toast.success("Subscription resumed for today!");
+        toast.success(t("customer.toast.resumedToday"));
       } else {
         // Schedule resume for tomorrow by setting pause end date to today
         // (pauseEndDate is inclusive, so it resumes tomorrow)
@@ -143,7 +143,7 @@ export function ResumeDeliveryModal({
           subscription.pauseStartDate || today,
           today,
         );
-        toast.success("Subscription scheduled to resume tomorrow!");
+        toast.success(t("customer.toast.resumedTomorrow"));
       }
 
       queryClient.invalidateQueries({
@@ -157,7 +157,7 @@ export function ResumeDeliveryModal({
     } catch (err) {
       console.error("Failed to resume delivery:", err);
       const { extractErrorMessage } = await import("@/shared/utils/errorHandler");
-      toast.error(extractErrorMessage(err, "Failed to resume delivery."));
+      toast.error(extractErrorMessage(err, t("customer.toast.resumeFailed")));
     } finally {
       setLoading(false);
     }
@@ -176,7 +176,7 @@ export function ResumeDeliveryModal({
       >
         <button
           onClick={onClose}
-          aria-label="Close dialog"
+          aria-label={t("common.close")}
           className="absolute top-2 right-2 sm:top-4 sm:right-4 text-ink-500 hover:text-ink-600 min-w-[44px] min-h-[44px] flex items-center justify-center"
         >
           <XCircle size={20} />

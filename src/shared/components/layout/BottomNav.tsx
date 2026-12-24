@@ -26,25 +26,9 @@ import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
 import { useTranslation } from "@/shared/i18n/LanguageContext";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
-const BOTTOM_NAV_LABEL_KEYS: Record<string, TranslationKey> = {
-  Dashboard: "nav.dashboard",
-  Home: "nav.home",
-  Production: "nav.production",
-  "My Route": "nav.myRoute",
-  Plans: "nav.plans",
-  Subscription: "nav.subscription",
-  Profile: "nav.profile",
-  Notifications: "nav.notifications",
-  "Billing & Payments": "nav.billingPayments",
-  "Order History": "nav.orderHistory",
-  "My Feedback": "nav.myFeedback",
-  "Get App": "nav.getApp",
-  Menus: "nav.menus",
-};
-
-
 interface BottomNavTab {
   label: string;
+  labelKey: TranslationKey;
   to: string;
   icon: React.ElementType;
   activeIcon?: React.ElementType;
@@ -52,6 +36,7 @@ interface BottomNavTab {
 
 interface MoreMenuItem {
   label: string;
+  labelKey: TranslationKey;
   to: string;
   icon: React.ElementType;
 }
@@ -62,58 +47,58 @@ interface MoreMenuItem {
 
 const BOTTOM_TABS_BY_ROLE: Record<Role, BottomNavTab[]> = {
   [ROLES.ADMIN]: [
-    { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-    { label: "Orders", to: "/admin/orders", icon: Package },
-    { label: "Kitchen", to: "/admin/kitchen", icon: ChefHat },
-    { label: "Delivery", to: "/admin/delivery", icon: Truck },
+    { label: "Dashboard", labelKey: "nav.dashboard", to: "/dashboard", icon: LayoutDashboard },
+    { label: "Orders", labelKey: "nav.orders", to: "/admin/orders", icon: Package },
+    { label: "Kitchen", labelKey: "nav.kitchen", to: "/admin/kitchen", icon: ChefHat },
+    { label: "Delivery", labelKey: "nav.delivery", to: "/admin/delivery", icon: Truck },
   ],
   [ROLES.KITCHEN]: [
-    { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-    { label: "Production", to: "/kitchen/production", icon: ChefHat },
-    { label: "Menus", to: "/kitchen/menus", icon: ClipboardList },
+    { label: "Dashboard", labelKey: "nav.dashboard", to: "/dashboard", icon: LayoutDashboard },
+    { label: "Production", labelKey: "nav.production", to: "/kitchen/production", icon: ChefHat },
+    { label: "Menus", labelKey: "nav.menus", to: "/kitchen/menus", icon: ClipboardList },
   ],
   [ROLES.DELIVERY_PARTNER]: [
-    { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-    { label: "My Route", to: "/delivery", icon: Truck },
+    { label: "Dashboard", labelKey: "nav.dashboard", to: "/dashboard", icon: LayoutDashboard },
+    { label: "My Route", labelKey: "nav.myRoute", to: "/delivery", icon: Truck },
   ],
   [ROLES.CUSTOMER]: [
-    { label: "Home", to: "/dashboard", icon: LayoutDashboard },
-    { label: "Plans", to: "/customer/plans", icon: Package },
-    { label: "Subscription", to: "/customer/subscription", icon: Receipt },
-    { label: "Profile", to: "/customer/profile", icon: UserCheck },
+    { label: "Home", labelKey: "nav.home", to: "/dashboard", icon: LayoutDashboard },
+    { label: "Plans", labelKey: "nav.plans", to: "/customer/plans", icon: Package },
+    { label: "Subscription", labelKey: "nav.subscription", to: "/customer/subscription", icon: Receipt },
+    { label: "Profile", labelKey: "nav.profile", to: "/customer/profile", icon: UserCheck },
   ],
   [ROLES.ACCOUNTS]: [
-    { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-    { label: "Payroll", to: "/admin/payroll", icon: CreditCard },
-    { label: "Analytics", to: "/accounts/analytics", icon: BarChart3 },
+    { label: "Dashboard", labelKey: "nav.dashboard", to: "/dashboard", icon: LayoutDashboard },
+    { label: "Payroll", labelKey: "nav.payroll", to: "/admin/payroll", icon: CreditCard },
+    { label: "Analytics", labelKey: "nav.analytics", to: "/accounts/analytics", icon: BarChart3 },
   ],
 };
 
 // "More" menu items by role
 const MORE_ITEMS_BY_ROLE: Record<Role, MoreMenuItem[]> = {
   [ROLES.ADMIN]: [
-    { label: "Notifications", to: "/admin/notifications", icon: Bell },
-    { label: "Customers", to: "/admin/customers", icon: Users },
-    { label: "Subscriptions", to: "/admin/subscriptions", icon: ClipboardList },
-    { label: "Payments", to: "/admin/payments", icon: Receipt },
-    { label: "Staff", to: "/admin/staff", icon: UserCheck },
-    { label: "Menus", to: "/admin/menus", icon: ClipboardList },
-    { label: "Holidays", to: "/admin/holidays", icon: CalendarX },
-    { label: "Accounts", to: "/admin/accounts", icon: CreditCard },
-    { label: "Analytics", to: "/admin/analytics", icon: BarChart3 },
-    { label: "Complaints", to: "/admin/complaints", icon: Receipt },
-    { label: "Audit Logs", to: "/admin/audit", icon: ClipboardList },
-    { label: "Zones", to: "/admin/zones", icon: Settings },
-    { label: "Settings", to: "/admin/settings", icon: Settings },
+    { label: "Notifications", labelKey: "nav.notifications", to: "/admin/notifications", icon: Bell },
+    { label: "Customers", labelKey: "nav.customers", to: "/admin/customers", icon: Users },
+    { label: "Subscriptions", labelKey: "nav.subscriptions", to: "/admin/subscriptions", icon: ClipboardList },
+    { label: "Payments", labelKey: "nav.payments", to: "/admin/payments", icon: Receipt },
+    { label: "Staff", labelKey: "nav.staff", to: "/admin/staff", icon: UserCheck },
+    { label: "Menus", labelKey: "nav.menus", to: "/admin/menus", icon: ClipboardList },
+    { label: "Holidays", labelKey: "nav.holidays", to: "/admin/holidays", icon: CalendarX },
+    { label: "Accounts", labelKey: "nav.accounts", to: "/admin/accounts", icon: CreditCard },
+    { label: "Analytics", labelKey: "nav.analytics", to: "/admin/analytics", icon: BarChart3 },
+    { label: "Complaints", labelKey: "nav.complaints", to: "/admin/complaints", icon: Receipt },
+    { label: "Audit Logs", labelKey: "nav.auditLogs", to: "/admin/audit", icon: ClipboardList },
+    { label: "Zones", labelKey: "nav.zones", to: "/admin/zones", icon: Settings },
+    { label: "Settings", labelKey: "nav.settings", to: "/admin/settings", icon: Settings },
   ],
   [ROLES.KITCHEN]: [],
   [ROLES.DELIVERY_PARTNER]: [],
   [ROLES.CUSTOMER]: [
-    { label: "Notifications", to: "/customer/notifications", icon: Bell },
-    { label: "Billing & Payments", to: "/customer/payments", icon: CreditCard },
-    { label: "Order History", to: "/customer/orders", icon: Package },
-    { label: "My Feedback", to: "/customer/feedback", icon: MessageSquare },
-    { label: "Get App", to: "#get-app", icon: Smartphone },
+    { label: "Notifications", labelKey: "nav.notifications", to: "/customer/notifications", icon: Bell },
+    { label: "Billing & Payments", labelKey: "nav.billingPayments", to: "/customer/payments", icon: CreditCard },
+    { label: "Order History", labelKey: "nav.orderHistory", to: "/customer/orders", icon: Package },
+    { label: "My Feedback", labelKey: "nav.myFeedback", to: "/customer/feedback", icon: MessageSquare },
+    { label: "Get App", labelKey: "nav.getApp", to: "#get-app", icon: Smartphone },
   ],
   [ROLES.ACCOUNTS]: [],
 };
@@ -131,10 +116,6 @@ export function BottomNav({ role }: BottomNavProps) {
   const navigate = useNavigate();
   const { triggerInstall } = usePWAInstall();
   const { t } = useTranslation();
-  const translateLabel = (label: string) => {
-    const key = BOTTOM_NAV_LABEL_KEYS[label];
-    return key ? t(key) : label;
-  };
 
   const tabs = BOTTOM_TABS_BY_ROLE[role] ?? [];
   const moreItems = MORE_ITEMS_BY_ROLE[role] ?? [];
@@ -168,7 +149,7 @@ export function BottomNav({ role }: BottomNavProps) {
                 {t("nav.more")}
               </h2>
               <button
-                aria-label="Close menu"
+                aria-label={t("nav.closeMenu")}
                 onClick={() => setShowMore(false)}
                 className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-surface-2 text-text-muted hover:bg-surface-3 transition-colors"
               >
@@ -178,7 +159,7 @@ export function BottomNav({ role }: BottomNavProps) {
             <div className="px-4 pb-4 grid grid-cols-3 gap-2">
               {moreItems.map((item) => {
                 const isGetApp = item.to === "#get-app";
-                const itemLabel = translateLabel(item.label);
+                const itemLabel = t(item.labelKey);
                 return (
                   <button
                     aria-label={itemLabel}
@@ -210,7 +191,7 @@ export function BottomNav({ role }: BottomNavProps) {
 
       {/* Bottom Tab Bar */}
       <nav
-        aria-label="Mobile navigation"
+        aria-label={t("nav.mobileNav")}
         className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-card/95 backdrop-blur-md border-t border-border"
         style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       >
@@ -249,7 +230,7 @@ export function BottomNav({ role }: BottomNavProps) {
                         : "text-text-muted text-[10px]",
                     )}
                   >
-                    {translateLabel(tab.label)}
+                    {t(tab.labelKey)}
                   </span>
                 </>
               )}

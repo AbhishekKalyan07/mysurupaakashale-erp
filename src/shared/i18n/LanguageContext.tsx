@@ -76,12 +76,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     try {
       const mod = await import("./locales/kn");
-      if (latestLanguageRef.current === "kn") {
-        setKnDictionary(mod.default);
-      } else {
-        // Still cache it for future switches without changing active language
-        setKnDictionary(mod.default);
-      }
+      setKnDictionary(mod.default);
     } catch {
       if (latestLanguageRef.current === "kn") {
         latestLanguageRef.current = "en";

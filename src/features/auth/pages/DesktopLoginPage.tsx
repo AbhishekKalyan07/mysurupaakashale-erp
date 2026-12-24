@@ -95,7 +95,7 @@ export function DesktopLoginPage() {
     setResetLoading(true);
     try {
       await resetPassword(resetEmail.trim());
-      toast.success("Password reset link sent to your email!");
+      toast.success(t("auth.resetLinkSent"));
       setForgotPasswordMode(false);
     } catch (err) {
       setFormError(mapAuthError(err, "resetPassword"));

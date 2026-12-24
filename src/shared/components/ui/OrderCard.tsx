@@ -246,20 +246,20 @@ function WorkflowTimeline({
       >
         <div className="overflow-hidden">
           <div className="bg-danger-subtle rounded-[12px] p-3 space-y-2 border border-danger/20">
-            <p className="text-xs font-semibold text-danger">Failure Reason</p>
+            <p className="text-xs font-semibold text-danger">{t("order.failureReason")}</p>
             <select
               value={failReason}
               onChange={(e) => setFailReason(e.target.value)}
               className="w-full h-11 rounded-[10px] border border-danger/30 bg-white text-sm text-text px-3 focus:outline-none focus:ring-1 focus:ring-danger/40"
             >
-              <option value="customer_unavailable">Customer Unavailable</option>
-              <option value="wrong_address">Wrong Address</option>
-              <option value="customer_refused">Customer Refused</option>
-              <option value="access_blocked">Access Blocked</option>
-              <option value="other">Other</option>
+              <option value="customer_unavailable">{t("order.failReason.customer_unavailable")}</option>
+              <option value="wrong_address">{t("order.failReason.wrong_address")}</option>
+              <option value="customer_refused">{t("order.failReason.customer_refused")}</option>
+              <option value="access_blocked">{t("order.failReason.access_blocked")}</option>
+              <option value="other">{t("order.failReason.other")}</option>
             </select>
             <textarea
-              placeholder="Notes (optional)"
+              placeholder={t("common.notesOptionalPlaceholder")}
               value={failNotes}
               onChange={(e) => setFailNotes(e.target.value)}
               className="w-full h-20 rounded-[10px] border border-danger/30 bg-white text-sm text-text px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-danger/40"
@@ -272,7 +272,7 @@ function WorkflowTimeline({
                 isLoading={isAdvancing}
                 className="min-h-[44px] flex-1 sm:flex-initial"
               >
-                Confirm Failure
+                {t("order.confirmFailure")}
               </PremiumButton>
               <PremiumButton
                 size="sm"
@@ -280,7 +280,7 @@ function WorkflowTimeline({
                 onClick={() => setShowFail(false)}
                 className="min-h-[44px]"
               >
-                Cancel
+                {t("common.cancel")}
               </PremiumButton>
             </div>
           </div>
@@ -336,6 +336,7 @@ export function OrderCard({
   sequenceNumber,
   currentDeliveryPartnerId,
 }: OrderCardProps) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
   const isTerminal = TERMINAL_STATUSES.includes(order.status);
@@ -512,18 +513,18 @@ export function OrderCard({
           )}
           {order.specialInstructions && (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-warning-subtle text-warning-dark border border-warning/20">
-              ⚠️ Alert
+              ⚠️ {t("order.alertBadge")}
             </span>
           )}
           {order.packingNotes && (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-info-subtle text-info-dark border border-info/20">
-              📝 Notes
+              📝 {t("order.notesBadge")}
             </span>
           )}
           {order.deliveryPartnerId &&
             order.deliveryPartnerId === currentDeliveryPartnerId ? (
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-success-subtle text-success border border-success/20">
-              Assigned to You
+              {t("order.assignedToYou")}
             </span>
           ) : (
             <DriverBadge partnerName={partnerName} compact />
@@ -561,8 +562,8 @@ export function OrderCard({
               <a
                 href={`tel:${customer.phone}`}
                 className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-success-subtle text-success hover:bg-success hover:text-white transition-colors"
-                title="Call customer"
-                aria-label="Call customer"
+                title={t("order.callCustomer")}
+                aria-label={t("order.callCustomer")}
               >
                 <Phone size={18} />
               </a>
@@ -577,8 +578,8 @@ export function OrderCard({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-info-subtle text-info hover:bg-info hover:text-white transition-colors"
-                title="Navigate"
-                aria-label="Navigate to address"
+                title={t("order.navigate")}
+                aria-label={t("order.navigateToAddress")}
               >
                 <Navigation size={18} />
               </a>
@@ -588,11 +589,11 @@ export function OrderCard({
             {/* Expand/collapse toggle */}
             <button
               aria-label={
-                expanded ? "Collapse order details" : "Expand order details"
+                expanded ? t("order.collapseDetails") : t("order.expandDetails")
               }
               onClick={() => setExpanded(!expanded)}
               className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-surface-2 text-text-muted hover:bg-surface-3 transition-colors"
-              title={expanded ? "Collapse" : "Expand"}
+              title={expanded ? t("order.collapse") : t("order.expand")}
             >
               {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
@@ -615,14 +616,14 @@ export function OrderCard({
               {order.isAddon && (
                 <div className="col-span-2 bg-amber-500/10 p-2.5 rounded-lg border border-amber-500/20 text-xs">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                    Add-on Order Details
+                    {t("order.addonOrderDetails")}
                   </p>
                   <p className="text-text font-medium mt-0.5">
-                    {order.addonName} — Qty: {order.addonQuantity || 1} @ ₹{order.addonUnitPrice || order.price}
+                    {order.addonName} — {t("order.qtyShort")}: {order.addonQuantity || 1} @ ₹{order.addonUnitPrice || order.price}
                   </p>
                   {order.invoiceId && (
                     <p className="text-[10px] font-mono text-text-muted mt-1">
-                      Invoice: {order.invoiceId}
+                      {t("order.invoiceLabel")}: {order.invoiceId}
                     </p>
                   )}
                 </div>
@@ -630,7 +631,7 @@ export function OrderCard({
               {order.itemsLabel && (
                 <div>
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5">
-                    Items
+                    {t("common.items")}
                   </p>
                   <p className="text-text font-medium">{order.itemsLabel}</p>
                 </div>
@@ -638,7 +639,7 @@ export function OrderCard({
               {order.mealQuantity && order.mealQuantity > 1 ? (
                 <div>
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5">
-                    Quantity
+                    {t("customer.quantityLabel")}
                   </p>
                   <p className="text-text font-bold text-turmeric-700">
                     {order.mealQuantity}
@@ -648,21 +649,21 @@ export function OrderCard({
               {customer?.phone && (
                 <div>
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5">
-                    Phone
+                    {t("common.phone")}
                   </p>
                   <p className="text-text font-medium">{customer.phone}</p>
                 </div>
               )}
               <div>
                 <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5">
-                  Date
+                  {t("common.date")}
                 </p>
                 <p className="text-text font-medium">{order.date}</p>
               </div>
               {order.specialInstructions && (
                 <div className="col-span-2">
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5 text-warning">
-                    Special Instructions
+                    {t("order.specialInstructions")}
                   </p>
                   <p className="text-warning-dark font-medium">
                     {order.specialInstructions}
@@ -672,7 +673,7 @@ export function OrderCard({
               {order.packingNotes && (
                 <div className="col-span-2">
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5 text-info">
-                    Packing Notes
+                    {t("order.packingNotes")}
                   </p>
                   <p className="text-info-dark font-medium">
                     {order.packingNotes}
@@ -682,7 +683,7 @@ export function OrderCard({
               {order.deliveryWindow && (
                 <div>
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5">
-                    Window
+                    {t("order.window")}
                   </p>
                   <p className="text-text font-medium">
                     {order.deliveryWindow.start}–{order.deliveryWindow.end}
@@ -692,7 +693,7 @@ export function OrderCard({
               {order.deliveryResult && (
                 <div className="col-span-2">
                   <p className="text-text-faint font-semibold uppercase tracking-wider text-[10px] mb-0.5">
-                    Failure
+                    {t("order.failure")}
                   </p>
                   <p className="text-danger font-medium">
                     {order.deliveryResult.reasonCode}

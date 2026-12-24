@@ -8,25 +8,6 @@ import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
 import { useTranslation } from "@/shared/i18n/LanguageContext";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
-const NAV_LABEL_KEYS: Record<string, TranslationKey> = {
-  Dashboard: "nav.dashboard",
-  Home: "nav.home",
-  Production: "nav.production",
-  "My Route": "nav.myRoute",
-  Plans: "nav.plans",
-  Subscription: "nav.subscription",
-  Subscriptions: "nav.subscriptions",
-  Orders: "nav.orders",
-  Payments: "nav.payments",
-  Profile: "nav.profile",
-  Notifications: "nav.notifications",
-  "Billing & Payments": "nav.billingPayments",
-  "Order History": "nav.orderHistory",
-  "My Feedback": "nav.myFeedback",
-  "Get App": "nav.getApp",
-  Menus: "nav.menus",
-};
-
 interface PremiumSidebarProps {
   role: Role;
   isOpen: boolean; // Mobile slide-in state
@@ -38,10 +19,6 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
   const location = useLocation();
   const { triggerInstall } = usePWAInstall();
   const { t } = useTranslation();
-  const translateLabel = (label: string) => {
-    const key = NAV_LABEL_KEYS[label];
-    return key ? t(key) : label;
-  };
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       return localStorage.getItem("sidebar_collapsed") === "true";
@@ -114,7 +91,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
           <button
             onClick={() => setIsCollapsed(!isCollapsed)}
             className="hidden lg:flex w-7 h-7 items-center justify-center rounded-lg text-primary/50 hover:text-primary hover:bg-primary/10 transition-colors shrink-0"
-            aria-label="Toggle Sidebar"
+            aria-label={t("nav.toggleSidebar")}
           >
             {isCollapsed ? (
               <ChevronRight size={16} />
@@ -127,7 +104,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
           <button
             onClick={onClose}
             className="lg:hidden flex w-11 h-11 min-w-[44px] min-h-[44px] items-center justify-center rounded-lg text-primary/50 hover:text-primary hover:bg-primary/10 transition-colors shrink-0 ml-auto"
-            aria-label="Close Sidebar"
+            aria-label={t("nav.closeSidebar")}
           >
             <X size={20} />
           </button>
@@ -135,7 +112,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
 
         {/* Navigation */}
         <nav
-          aria-label="Primary navigation"
+          aria-label={t("nav.primaryNav")}
           className="flex-1 space-y-6 px-3 py-5 overflow-y-auto overflow-x-hidden scrollbar-thin"
         >
           {items.map((group, groupIdx) => (
@@ -147,12 +124,12 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                     isCollapsed ? "lg:opacity-0 lg:h-0" : "opacity-100 h-auto",
                   )}
                 >
-                  {group.groupLabel}
+                  {group.groupLabelKey ? t(group.groupLabelKey) : group.groupLabel}
                 </div>
               )}
               <div className="space-y-0.5">
-                {group.items.map(({ label, to, icon: Icon }) => {
-                  const displayLabel = translateLabel(label);
+                {group.items.map(({ label, labelKey, to, icon: Icon }) => {
+                  const displayLabel = labelKey ? t(labelKey) : label;
                   const isGetApp = to === "#get-app";
 
                   if (isGetApp) {
@@ -184,7 +161,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                         >
                           {displayLabel}
                           <span className="text-[9px] font-bold uppercase tracking-wider bg-secondary/15 text-secondary px-1.5 py-0.5 rounded-full border border-secondary/20">
-                            Free
+                            {t("nav.free")}
                           </span>
                         </span>
                       </button>
