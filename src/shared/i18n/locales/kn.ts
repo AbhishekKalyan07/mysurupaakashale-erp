@@ -298,6 +298,8 @@ const kn: Record<TranslationKey, string> = {
   "kitchen.noOrdersDesc": "ಪ್ರಸ್ತುತ ಫಿಲ್ಟರ್‌ಗಳಿಗೆ ಹೊಂದಿಕೆಯಾಗುವ ಆರ್ಡರ್‌ಗಳಿಲ್ಲ. ನಿಮ್ಮ ಹುಡುಕಾಟವನ್ನು ಬದಲಾಯಿಸಿ.",
   "kitchen.clearSpecialNotes": "ವಿಶೇಷ ಸೂಚನೆಗಳ ಫಿಲ್ಟರ್ ತೆರವುಗೊಳಿಸಿ",
   "kitchen.oneTime": "ಒಂದು ಬಾರಿ",
+  "kitchen.disableSpecialNotesTitle": "ವಿಶೇಷ ಸೂಚನೆಗಳ ಫಿಲ್ಟರ್ ನಿಷ್ಕ್ರಿಯಗೊಳಿಸಿ",
+  "kitchen.enableSpecialNotesTitle": "ವಿಶೇಷ ಸೂಚನೆಗಳು ಅಥವಾ ಪ್ಯಾಕಿಂಗ್ ಟಿಪ್ಪಣಿಗಳಿರುವ ಆರ್ಡರ್‌ಗಳನ್ನು ಫಿಲ್ಟರ್ ಮಾಡಿ",
 
   // Customer Portal & Modals
   "customer.welcome": "ಸ್ವಾಗತ, {name}",

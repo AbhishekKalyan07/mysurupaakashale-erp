@@ -142,8 +142,9 @@ function formatPeriod(locale: string, start?: string, end?: string): string {
       year: "numeric",
       timeZone: APP_CONFIG.timezone,
     });
-    const s = start ? fmtStart.format(new Date(`${start}T06:30:00Z`)) : "";
-    const e = end ? fmtEnd.format(new Date(`${end}T06:30:00Z`)) : "";
+    const toDate = (v: string) => new Date(v.includes("T") ? v : `${v}T06:30:00Z`);
+    const s = start ? fmtStart.format(toDate(start)) : "";
+    const e = end ? fmtEnd.format(toDate(end)) : "";
     return `${s} – ${e}`;
   } catch {
     return `${start || ""} – ${end || ""}`;

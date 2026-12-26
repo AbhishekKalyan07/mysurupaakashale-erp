@@ -296,6 +296,8 @@ export const en = {
   "kitchen.noOrdersDesc": "No orders match the current filters. Adjust your search or check back later.",
   "kitchen.clearSpecialNotes": "Clear Special Notes Filter",
   "kitchen.oneTime": "One-Time",
+  "kitchen.disableSpecialNotesTitle": "Disable special notes filter",
+  "kitchen.enableSpecialNotesTitle": "Filter orders with special instructions or packing notes",
 
   // Customer Portal & Modals
   "customer.welcome": "Welcome, {name}",

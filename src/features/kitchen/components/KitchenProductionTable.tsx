@@ -22,6 +22,8 @@ interface Props {
   advancingOrders: Set<string>;
 }
 
+const UNASSIGNED_AREA_VALUE = "__unassigned__";
+
 export function KitchenProductionTable({
   orders,
   zoneMap,
@@ -47,7 +49,7 @@ export function KitchenProductionTable({
     orders.forEach((o) => {
       const area = o.zoneId
         ? zoneMap.get(o.zoneId) || o.zoneId
-        : "Unassigned Area";
+        : UNASSIGNED_AREA_VALUE;
       areas.add(area);
     });
     return Array.from(areas).sort();
@@ -65,7 +67,7 @@ export function KitchenProductionTable({
 
       const area = o.zoneId
         ? zoneMap.get(o.zoneId) || o.zoneId
-        : "Unassigned Area";
+        : UNASSIGNED_AREA_VALUE;
       if (areaFilter !== "all" && area !== areaFilter) return false;
 
       if (searchQuery.trim()) {
@@ -217,8 +219,8 @@ export function KitchenProductionTable({
             }`}
           title={
             specialNotesOnly
-              ? "Disable special notes filter"
-              : "Filter orders with special instructions or packing notes"
+              ? t("kitchen.disableSpecialNotesTitle")
+              : t("kitchen.enableSpecialNotesTitle")
           }
         >
           <span>⚠️ {t("kitchen.specialNotesOnly")}</span>
@@ -255,7 +257,7 @@ export function KitchenProductionTable({
           <option value="all">{t("kitchen.allAreas")}</option>
           {uniqueAreas.map((area) => (
             <option key={area} value={area}>
-              {area}
+              {area === UNASSIGNED_AREA_VALUE ? t("kitchen.unassignedArea") : area}
             </option>
           ))}
         </select>
