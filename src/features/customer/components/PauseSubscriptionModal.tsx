@@ -17,11 +17,13 @@ interface PauseSubscriptionModalProps {
 }
 
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 export function PauseSubscriptionModal({
   subscription,
   onClose,
 }: PauseSubscriptionModalProps) {
+  const { t } = useTranslation();
   const [updating, setUpdating] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -46,11 +48,11 @@ export function PauseSubscriptionModal({
   const handlePauseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pauseStartDate) {
-      toast.error("Pause start date is required");
+      toast.error(t("customer.toast.pauseStartRequired"));
       return;
     }
     if (pauseEndDate && pauseEndDate < pauseStartDate) {
-      toast.error("Pause end date cannot be earlier than pause start date.");
+      toast.error(t("customer.toast.pauseEndBeforeStart"));
       return;
     }
 
@@ -71,13 +73,13 @@ export function PauseSubscriptionModal({
 
       toast.success(
         shouldPauseNow
-          ? "Subscription paused successfully"
-          : `Pause scheduled starting ${pauseStartDate}`,
+          ? t("customer.toast.subPaused")
+          : t("customer.toast.subPauseScheduled", { date: pauseStartDate }),
       );
       onClose();
     } catch (err: unknown) {
       console.error("Failed to pause subscription:", err);
-      toast.error(extractErrorMessage(err, "Failed to pause subscription."));
+      toast.error(extractErrorMessage(err, t("customer.toast.subPauseFailed")));
     } finally {
       setUpdating(false);
     }
@@ -93,7 +95,7 @@ export function PauseSubscriptionModal({
     >
       <Card className="max-w-md w-full bg-white p-5 sm:p-6 relative rounded-2xl shadow-2xl border border-primary/20 max-h-[90dvh] overflow-y-auto">
         <button
-          aria-label="Close"
+          aria-label={t("common.close")}
           onClick={onClose}
           className="absolute top-2 right-2 sm:top-4 sm:right-4 text-ink-500 hover:text-ink-700 transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
         >
@@ -106,10 +108,10 @@ export function PauseSubscriptionModal({
           </div>
           <div>
             <h2 id={titleId} className="text-xl font-bold font-serif text-ink-900">
-              Pause Subscription
+              {t("customer.pauseSubscription")}
             </h2>
             <p className="text-xs text-ink-600">
-              Select dates to pause your meal deliveries
+              {t("customer.modal.pauseSubDesc")}
             </p>
           </div>
         </div>
@@ -123,8 +125,7 @@ export function PauseSubscriptionModal({
         <form onSubmit={handlePauseSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-ink-700 mb-1.5 font-sans uppercase tracking-wider flex items-center gap-1.5">
-              <Calendar size={14} className="text-emerald-600" /> Pause Start
-              Date
+              <Calendar size={14} className="text-emerald-600" /> {t("customer.modal.pauseStartDate")}
             </label>
             <input
               type="date"
@@ -138,8 +139,7 @@ export function PauseSubscriptionModal({
 
           <div>
             <label className="block text-xs font-bold text-ink-700 mb-1.5 font-sans uppercase tracking-wider flex items-center gap-1.5">
-              <Calendar size={14} className="text-emerald-600" /> Pause End Date
-              (Optional)
+              <Calendar size={14} className="text-emerald-600" /> {t("customer.modal.pauseEndDate")}
             </label>
             <input
               type="date"
@@ -160,14 +160,14 @@ export function PauseSubscriptionModal({
               className="flex-1 font-sans font-bold min-h-[44px]"
               onClick={onClose}
             >
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               type="submit"
               className="flex-1 font-sans font-bold min-h-[44px]"
               isLoading={updating}
             >
-              Confirm Pause
+              {t("customer.modal.confirmPause")}
             </Button>
           </div>
         </form>

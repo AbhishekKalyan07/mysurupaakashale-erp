@@ -8,8 +8,10 @@ import { pricingService } from "@/shared/services/business/pricingService";
 import { useRemoveTodayMeal } from "@/features/customer/hooks/useMySubscription";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
+  const { t } = useTranslation();
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
@@ -65,11 +67,11 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
           }
         }
       }
-      toast.success("Meal cancellation recorded for today.");
+      toast.success(t("customer.toast.cancelRecorded"));
       onClose();
     } catch (err: any) {
       console.error("Failed to cancel today:", err);
-      toast.error(extractErrorMessage(err, "Failed to cancel today."));
+      toast.error(extractErrorMessage(err, t("customer.toast.cancelFailed")));
     }
   };
 
@@ -89,12 +91,12 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
             id={titleId}
             className="text-xl sm:text-2xl font-bold font-display text-danger"
           >
-            Cancel Today's Meals
+            {t("customer.modal.cancelMealsTitle")}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("common.close")}
             className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-text-muted hover:text-primary hover:bg-primary/10 transition-colors"
           >
             <X size={18} />
@@ -154,19 +156,19 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
               const remainingPrice =
                 sortedRemaining.length > 0
                   ? pricingService.calculateAggregatedAmount(
-                      subscription,
-                      sortedRemaining.join("_"),
-                      subscription.quantity || 1,
-                    )
+                    subscription,
+                    sortedRemaining.join("_"),
+                    subscription.quantity || 1,
+                  )
                   : 0;
 
               // Cancellation amount: value of the meals being cancelled via PricingService.
               const cancellationAmount =
                 selectedMeals.length > 0
                   ? pricingService.calculateCancellationAmount(
-                      subscription,
-                      selectedMeals,
-                    )
+                    subscription,
+                    selectedMeals,
+                  )
                   : 0;
 
               return (
@@ -175,7 +177,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
                     <>
                       <div className="bg-primary/10 p-3 rounded-lg flex items-center justify-between">
                         <span className="text-xs font-sans text-primary font-medium">
-                          Updated bill for today:
+                          {t("customer.modal.updatedBillToday")}
                         </span>
                         <span className="font-bold font-mono text-sm text-primary">
                           ₹{remainingPrice}
@@ -183,7 +185,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
                       </div>
                       <div className="bg-danger/10 p-3 rounded-lg flex items-center justify-between">
                         <span className="text-xs font-sans text-danger font-medium">
-                          Cancellation amount:
+                          {t("customer.modal.cancellationAmount")}
                         </span>
                         <span
                           data-testid="cancellation-amount"
@@ -202,7 +204,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
                       </>
                     ) : (
                       <span className="text-danger font-medium">
-                        Please select at least one meal to cancel.
+                        {t("customer.modal.selectMealToCancel")}
                       </span>
                     )}
                   </p>
@@ -215,12 +217,12 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
         {eligibleMeals.length > 0 && (
           <>
             <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
-              Reason (Optional)
+              {t("customer.modal.reasonLabel")}
             </label>
             <input
               type="text"
               value={reason}
-              placeholder="e.g. Eating out"
+              placeholder={t("customer.modal.eatingOutPlaceholder")}
               onChange={(e) => setReason(e.target.value)}
               className="w-full border border-primary/20 rounded-xl px-4 py-3 text-sm font-sans mb-8 bg-background text-primary focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold shadow-sm placeholder:text-text-muted/50"
             />
@@ -233,7 +235,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
             className="flex-1 font-bold min-h-[44px]"
             onClick={onClose}
           >
-            Close
+            {t("common.close")}
           </Button>
           {eligibleMeals.length > 0 && (
             <Button
@@ -243,7 +245,7 @@ export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
               isLoading={removeTodayMeal.isPending || (skipDay && skipDay.isPending)}
               disabled={selectedMeals.length === 0}
             >
-              Confirm Cancellation
+              {t("customer.modal.confirmCancellation")}
             </Button>
           )}
         </div>

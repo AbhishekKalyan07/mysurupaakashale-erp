@@ -242,11 +242,23 @@ function initServiceWorker() {
   }
 }
 
+// Enable non-blocking Google Fonts stylesheet without inline onload (CSP-safe)
+const googleFontsLink = document.getElementById(
+  "google-fonts-css",
+) as HTMLLinkElement | null;
+if (googleFontsLink) {
+  googleFontsLink.media = "all";
+}
+
 // Render UI immediately
 renderApplication();
 
-// Register Service Worker immediately for PWA installability and caching
-initServiceWorker();
+// Defer Service Worker registration until after load so precaching never contends with Auth/Firestore boot
+if (document.readyState === "complete") {
+  initServiceWorker();
+} else {
+  window.addEventListener("load", () => initServiceWorker(), { once: true });
+}
 
 // Initialize telemetry in the background
 queueNonCriticalInitialization();

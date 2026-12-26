@@ -157,8 +157,8 @@ describe("Phase 3 Customer & Auth UI Remediations", () => {
     expect(addonContent).toContain('aria-modal="true"');
     expect(addonContent).toContain("useFocusTrap");
     expect(addonContent).toContain("useScrollLock");
-    expect(addonContent).toContain('aria-label="Decrease quantity"');
-    expect(addonContent).toContain('aria-label="Increase quantity"');
+    expect(addonContent).toContain('aria-label={t("common.decreaseQty")}');
+    expect(addonContent).toContain('aria-label={t("common.increaseQty")}');
     expect(addonContent).toContain("min-w-[44px] min-h-[44px]");
     expect(addonContent).toContain("aria-pressed={isSelected}");
 
@@ -247,7 +247,7 @@ describe("Phase 3 Customer & Auth UI Remediations", () => {
       "utf-8",
     );
     expect(content).toContain("o.isActive !== false && o.isCustomerSelectable !== false");
-    expect(content).toContain("No changes to save.");
+    expect(content).toContain('t("customer.toast.noChanges")');
   });
 
   it("ManualPaymentPanel hides bank_transfer when bank details are absent and labels close button", () => {

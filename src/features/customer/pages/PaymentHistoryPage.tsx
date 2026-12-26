@@ -21,7 +21,10 @@ import {
   FileText,
   AlertCircle,
 } from "lucide-react";
-import { format } from "date-fns";
+import { getCachedDateTimeFormatter } from "@/shared/lib/date";
+import { APP_CONFIG } from "@/shared/config/appConfig";
+import { useTranslation } from "@/shared/i18n/useTranslation";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 import type {
   ManualPayment,
   ManualPaymentStatus,
@@ -50,14 +53,17 @@ function statusBadgeVariant(
   }
 }
 
-function statusLabel(status: ManualPaymentStatus): string {
+function statusLabel(
+  status: ManualPaymentStatus,
+  t: (key: TranslationKey) => string,
+): string {
   switch (status) {
     case "verified":
-      return "Verified";
+      return t("customer.paymentStatus.verified");
     case "pending":
-      return "Pending Verification";
+      return t("customer.paymentStatus.pending");
     case "rejected":
-      return "Rejected";
+      return t("customer.paymentStatus.rejected");
     default:
       return status;
   }
@@ -89,14 +95,17 @@ function MethodIcon({ method }: { method: PaymentMethod }) {
   }
 }
 
-function methodLabel(method: PaymentMethod): string {
+function methodLabel(
+  method: PaymentMethod,
+  t: (key: TranslationKey) => string,
+): string {
   switch (method) {
     case "upi":
-      return "UPI";
+      return t("customer.paymentMethod.upi");
     case "cash":
-      return "Cash";
+      return t("customer.paymentMethod.cash");
     case "bank_transfer":
-      return "Bank Transfer";
+      return t("customer.paymentMethod.bank_transfer");
     default:
       return method;
   }
@@ -119,11 +128,23 @@ function invoiceStatusBadgeVariant(
   }
 }
 
-function formatPeriod(start?: string, end?: string): string {
+function formatPeriod(locale: string, start?: string, end?: string): string {
   if (!start && !end) return "—";
   try {
-    const s = start ? format(new Date(`${start}T00:00:00Z`), "MMM dd") : "";
-    const e = end ? format(new Date(`${end}T00:00:00Z`), "MMM dd, yyyy") : "";
+    const fmtStart = getCachedDateTimeFormatter(locale, {
+      month: "short",
+      day: "2-digit",
+      timeZone: APP_CONFIG.timezone,
+    });
+    const fmtEnd = getCachedDateTimeFormatter(locale, {
+      month: "short",
+      day: "2-digit",
+      year: "numeric",
+      timeZone: APP_CONFIG.timezone,
+    });
+    const toDate = (v: string) => new Date(v.includes("T") ? v : `${v}T06:30:00Z`);
+    const s = start ? fmtStart.format(toDate(start)) : "";
+    const e = end ? fmtEnd.format(toDate(end)) : "";
     return `${s} – ${e}`;
   } catch {
     return `${start || ""} – ${end || ""}`;
@@ -137,10 +158,18 @@ function InvoiceRow({
   invoice: Invoice;
   onPay?: (invoice: Invoice) => void;
 }) {
+  const { t, locale } = useTranslation();
   const isPaid = invoice.status === "paid";
   const isVoid = invoice.status === "void";
   const parsedPaidAt = invoice.paidAt ? parseFirestoreDate(invoice.paidAt) : null;
-  const paidDateStr = parsedPaidAt ? format(parsedPaidAt, "MMM dd, yyyy") : null;
+  const paidDateStr = parsedPaidAt
+    ? getCachedDateTimeFormatter(locale, {
+        month: "short",
+        day: "2-digit",
+        year: "numeric",
+        timeZone: APP_CONFIG.timezone,
+      }).format(parsedPaidAt)
+    : null;
   const paidAmount = getInvoicePaidAmount(invoice);
   const remainingDue = getInvoiceRemainingDue(invoice);
   const remainingToRefund = getInvoiceRemainingToRefund(invoice);
@@ -149,7 +178,7 @@ function InvoiceRow({
     <tr className="block md:table-row bg-background md:bg-transparent hover:bg-primary/5 transition-colors border-b border-primary/10 last:border-0 p-4 md:p-0 space-y-3 md:space-y-0">
       <td className="flex justify-between items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans">
-          Invoice #
+          {t("customer.invoiceHash")}
         </span>
         <div className="flex items-center gap-2 text-primary font-bold font-sans text-sm">
           <FileText size={14} className="text-gold shrink-0 hidden md:block" />
@@ -158,38 +187,46 @@ function InvoiceRow({
       </td>
       <td className="flex justify-between items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans">
-          Billing Period
+          {t("customer.billingPeriod")}
         </span>
         <div className="text-right md:text-left text-xs font-sans text-text-muted">
           <div className="flex items-center justify-end md:justify-start gap-1 font-medium text-stone-800">
             <Calendar size={12} className="text-primary shrink-0" />
-            {formatPeriod(invoice.billingPeriodStart, invoice.billingPeriodEnd)}
+            {formatPeriod(locale, invoice.billingPeriodStart, invoice.billingPeriodEnd)}
           </div>
           {invoice.creditApplied && invoice.creditApplied > 0 ? (
             <span className="text-[11px] text-emerald-600 font-sans block">
-              (₹{invoice.creditApplied.toLocaleString("en-IN")} credit applied)
+              {t("customer.creditApplied", {
+                amount: invoice.creditApplied.toLocaleString("en-IN"),
+              })}
             </span>
           ) : null}
           {invoice.depositHeld && invoice.depositHeld > 0 ? (
             <span className="text-[11px] text-blue-600 font-sans block">
-              (₹{invoice.depositHeld.toLocaleString("en-IN")} security deposit held)
+              {t("customer.depositHeld", {
+                amount: invoice.depositHeld.toLocaleString("en-IN"),
+              })}
             </span>
           ) : null}
           {paidAmount > 0 && !isPaid && (
             <span className="text-[11px] text-blue-600 font-sans block">
-              ₹{paidAmount.toLocaleString("en-IN")} paid
+              {t("customer.paidAmount", {
+                amount: paidAmount.toLocaleString("en-IN"),
+              })}
             </span>
           )}
           {remainingToRefund > 0 && (
             <span className="text-[11px] text-amber-700 font-sans block font-semibold">
-              ₹{remainingToRefund.toLocaleString("en-IN")} remaining to refund
+              {t("customer.remainingToRefund", {
+                amount: remainingToRefund.toLocaleString("en-IN"),
+              })}
             </span>
           )}
         </div>
       </td>
       <td className="flex justify-between items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans">
-          {remainingDue > 0 ? "Balance Due" : "Total Amount"}
+          {remainingDue > 0 ? t("customer.balanceDue") : t("customer.totalAmount")}
         </span>
         <div>
           <span className="font-bold text-primary font-data text-base">
@@ -202,21 +239,31 @@ function InvoiceRow({
           )}
           {remainingToRefund > 0 && (
             <span className="text-[10px] text-amber-700 font-sans block font-medium">
-              Refund Pending: ₹{remainingToRefund.toLocaleString("en-IN")}
+              {t("customer.refundPending", {
+                amount: remainingToRefund.toLocaleString("en-IN"),
+              })}
             </span>
           )}
         </div>
       </td>
       <td className="flex justify-between items-start md:items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans mt-0.5">
-          Status & Action
+          {t("customer.statusAndAction")}
         </span>
         <div className="flex flex-col md:flex-row items-end md:items-center gap-2">
           <Badge
             variant={invoiceStatusBadgeVariant(invoice.status)}
             className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 shadow-sm"
           >
-            {invoice.status === "issued" ? "Due" : invoice.status === "void" ? "Voided" : invoice.status}
+            {invoice.status === "issued"
+              ? t("customer.paymentStatus.due")
+              : invoice.status === "void"
+                ? t("customer.paymentStatus.voided")
+                : invoice.status === "paid"
+                  ? t("customer.invoiceStatus.paid")
+                  : invoice.status === "overdue"
+                    ? t("customer.invoiceStatus.overdue")
+                    : invoice.status}
           </Badge>
           {!isPaid && !isVoid && onPay && remainingDue > 0 && (
             <PremiumButton
@@ -225,12 +272,12 @@ function InvoiceRow({
               onClick={() => onPay(invoice)}
               className="text-xs py-1 px-3 shadow-xs"
             >
-              Pay Bill
+              {t("customer.payBill")}
             </PremiumButton>
           )}
           {isPaid && paidDateStr && (
             <span className="text-[11px] text-text-muted hidden md:inline">
-              Paid on {paidDateStr}
+              {t("customer.paidOn", { date: paidDateStr })}
             </span>
           )}
           {isVoid && invoice.voidReason && (
@@ -245,16 +292,22 @@ function InvoiceRow({
 }
 
 function PaymentRow({ payment }: { payment: ManualPayment }) {
+  const { t, locale } = useTranslation();
   const parsedDate = parseFirestoreDate(payment.createdAt);
   const dateStr = parsedDate
-    ? format(parsedDate, "MMM dd, yyyy")
+    ? getCachedDateTimeFormatter(locale, {
+        month: "short",
+        day: "2-digit",
+        year: "numeric",
+        timeZone: APP_CONFIG.timezone,
+      }).format(parsedDate)
     : payment.paymentDate;
 
   return (
     <tr className="block md:table-row bg-background md:bg-transparent hover:bg-primary/5 transition-colors border-b border-primary/10 last:border-0 p-4 md:p-0 space-y-3 md:space-y-0">
       <td className="flex justify-between items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans">
-          Date
+          {t("common.date")}
         </span>
         <div className="flex items-center gap-2 text-primary font-bold font-sans text-sm">
           <Calendar size={14} className="text-gold shrink-0 hidden md:block" />
@@ -263,7 +316,7 @@ function PaymentRow({ payment }: { payment: ManualPayment }) {
       </td>
       <td className="flex justify-between items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans">
-          Amount
+          {t("common.amount")}
         </span>
         <span className="font-bold text-primary font-data text-base">
           ₹{payment.amount.toLocaleString("en-IN")}
@@ -271,12 +324,12 @@ function PaymentRow({ payment }: { payment: ManualPayment }) {
       </td>
       <td className="flex justify-between items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans">
-          Method / Ref
+          {t("customer.methodRef")}
         </span>
         <div className="text-right md:text-left">
           <div className="flex items-center justify-end md:justify-start gap-2 text-text-muted font-sans font-medium text-sm capitalize">
             <MethodIcon method={payment.paymentMethod} />
-            {methodLabel(payment.paymentMethod)}
+            {methodLabel(payment.paymentMethod, t)}
           </div>
           {payment.referenceNumber && (
             <div className="text-gold-dark text-xs font-data mt-1 truncate max-w-[150px]">
@@ -285,14 +338,14 @@ function PaymentRow({ payment }: { payment: ManualPayment }) {
           )}
           {payment.invoiceId && (
             <div className="text-[11px] text-primary/70 font-sans mt-0.5">
-              Invoice #{payment.invoiceId.slice(0, 8)}
+              {t("customer.invoiceNumber", { id: payment.invoiceId.slice(0, 8) })}
             </div>
           )}
         </div>
       </td>
       <td className="flex justify-between items-start md:items-center md:table-cell px-0 py-1 md:px-6 md:py-4">
         <span className="md:hidden font-bold text-text-muted text-[10px] uppercase tracking-wider font-sans mt-0.5">
-          Status
+          {t("common.status")}
         </span>
         <div className="flex flex-col items-end md:items-start">
           <div className="flex items-center gap-2">
@@ -301,7 +354,7 @@ function PaymentRow({ payment }: { payment: ManualPayment }) {
               variant={statusBadgeVariant(payment.status)}
               className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 shadow-sm"
             >
-              {statusLabel(payment.status)}
+              {statusLabel(payment.status, t)}
             </Badge>
           </div>
           {payment.verificationNotes && payment.status === "rejected" && (
@@ -316,6 +369,7 @@ function PaymentRow({ payment }: { payment: ManualPayment }) {
 }
 
 export function PaymentHistoryPage() {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<"invoices" | "payments">("invoices");
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [submittingInvoiceIds, setSubmittingInvoiceIds] = useState<Set<string>>(
@@ -358,7 +412,7 @@ export function PaymentHistoryPage() {
     return (
       <div className="space-y-8 p-4 md:p-8">
         <ErrorState
-          title="Could not load billing data"
+          title={t("customer.couldNotLoadBillingTitle")}
           description="We had trouble retrieving your invoice and payment records. Please try again."
           onRetry={() => {
             refetchPayments();
@@ -391,10 +445,10 @@ export function PaymentHistoryPage() {
       <div className="max-w-5xl mx-auto space-y-8 px-4 md:px-0">
         <div className="mb-8">
           <h1 className="text-3xl font-display text-primary font-bold">
-            Billing & Payments
+            {t("customer.billingAndPayments")}
           </h1>
           <p className="text-text-muted mt-2 font-sans font-medium">
-            View your monthly invoices, outstanding dues, and submitted payment receipts.
+            {t("customer.billingSubtitle")}
           </p>
         </div>
 
@@ -402,14 +456,13 @@ export function PaymentHistoryPage() {
         <div className="flex border-b border-primary/15 gap-8 mb-6">
           <button
             onClick={() => setActiveTab("invoices")}
-            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "invoices"
-                ? "border-primary text-primary"
-                : "border-transparent text-text-muted hover:text-stone-800"
-            }`}
+            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${activeTab === "invoices"
+              ? "border-primary text-primary"
+              : "border-transparent text-text-muted hover:text-stone-800"
+              }`}
           >
             <FileText size={16} />
-            <span>Monthly Invoices</span>
+            <span>{t("customer.monthlyInvoices")}</span>
             {dueInvoices.length > 0 ? (
               <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
                 {dueInvoices.length} Due
@@ -422,14 +475,13 @@ export function PaymentHistoryPage() {
           </button>
           <button
             onClick={() => setActiveTab("payments")}
-            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "payments"
-                ? "border-primary text-primary"
-                : "border-transparent text-text-muted hover:text-stone-800"
-            }`}
+            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${activeTab === "payments"
+              ? "border-primary text-primary"
+              : "border-transparent text-text-muted hover:text-stone-800"
+              }`}
           >
             <Receipt size={16} />
-            <span>Submitted Payments</span>
+            <span>{t("customer.submittedPayments")}</span>
             {paymentList.length > 0 && (
               <span className="bg-primary/10 text-primary text-[10px] font-bold px-2 py-0.5 rounded-full">
                 {paymentList.length}
@@ -522,7 +574,7 @@ export function PaymentHistoryPage() {
             {invoiceList.length === 0 ? (
               <EmptyState
                 icon={<FileText size={48} className="text-primary/40" />}
-                title="No Invoices Yet"
+                title={t("customer.noInvoicesTitle")}
                 description="Your meal subscription billing statement is generated automatically at the end of each calendar month based on the actual meals delivered."
               />
             ) : (
@@ -583,7 +635,7 @@ export function PaymentHistoryPage() {
             {paymentList.length === 0 ? (
               <EmptyState
                 icon={<Receipt size={48} className="text-primary/40" />}
-                title="No Payment History"
+                title={t("customer.noPaymentsTitle")}
                 description="You have not submitted any payments yet. Once you submit a payment for your subscription it will appear here."
               />
             ) : (

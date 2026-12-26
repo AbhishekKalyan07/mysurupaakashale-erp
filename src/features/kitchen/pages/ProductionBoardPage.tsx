@@ -4,6 +4,7 @@ import { DashboardCardsSkeleton } from "@/shared/components/feedback/SkeletonLoa
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { APP_CONFIG } from "@/shared/config/appConfig";
 import { getCachedDateTimeFormatter } from "@/shared/lib/date";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 // Hooks & Services
 import {
@@ -21,6 +22,7 @@ import { KitchenProductionSummary } from "@/features/kitchen/components/KitchenP
 import { PackingList } from "@/features/kitchen/components/PackingList";
 import { PrintPackingSheet } from "@/features/kitchen/components/PrintPackingSheet";
 export function ProductionBoardPage() {
+  const { t, locale } = useTranslation();
   const today = getTodayIST();
   const [highContrast, setHighContrast] = useState<boolean>(() => {
     try {
@@ -89,7 +91,7 @@ export function ProductionBoardPage() {
     );
   }
 
-  const displayDate = getCachedDateTimeFormatter("en-IN", {
+  const displayDate = getCachedDateTimeFormatter(locale, {
     weekday: "long",
     year: "numeric",
     month: "long",
@@ -107,12 +109,12 @@ export function ProductionBoardPage() {
         <div>
           <h1 className="font-display text-3xl font-bold text-ink-900 flex items-center gap-2">
             <ChefHat size={28} className="text-leaf-600" />
-            Kitchen Dashboard
+            {t("kitchen.dashboardTitle")}
           </h1>
           <p className="text-sm text-ink-500 font-sans mt-1">
             <time dateTime={today}>{displayDate}</time>
             {" · "}
-            {summary.total} total orders
+            {t("kitchen.totalOrdersCount", { count: summary.total })}
           </p>
         </div>
 
@@ -127,14 +129,14 @@ export function ProductionBoardPage() {
               size={16}
               className={isChecking ? "animate-spin text-leaf-600" : ""}
             />
-            <span>Re-check</span>
+            <span>{t("kitchen.recheck")}</span>
           </Button>
           <Button
             variant="secondary"
             onClick={() => window.print()}
             className="flex items-center gap-2 min-h-[44px]"
           >
-            <Printer size={16} /> Print Packing Sheet
+            <Printer size={16} /> {t("kitchen.printPackingSheet")}
           </Button>
           <Button
             variant={highContrast ? "primary" : "secondary"}
@@ -151,7 +153,7 @@ export function ProductionBoardPage() {
             className="flex items-center gap-2 min-h-[44px]"
           >
             <Contrast size={16} />
-            <span>High Contrast</span>
+            <span>{t("kitchen.highContrast")}</span>
           </Button>
         </div>
       </div>
@@ -163,12 +165,12 @@ export function ProductionBoardPage() {
             diagnosticResult.skippedCustomers.length > 0 ||
             diagnosticResult.cancelledOrders.length > 0 ||
             diagnosticResult.faultDetails.length > 0))) && (
-        <OrderDiagnosticCard
-          diagnostic={diagnosticResult}
-          isChecking={isChecking}
-          onRecheck={recheck}
-        />
-      )}
+          <OrderDiagnosticCard
+            diagnostic={diagnosticResult}
+            isChecking={isChecking}
+            onRecheck={recheck}
+          />
+        )}
 
       {orders.length > 0 && (
         <>
@@ -177,61 +179,58 @@ export function ProductionBoardPage() {
 
           {/* ── Tabs ── */}
           <div className="flex border-b border-rice-200 overflow-x-auto scrollbar-none whitespace-nowrap -mx-4 px-4 sm:mx-0 sm:px-0">
-        <button
-          onClick={() => setActiveTab("summary")}
-          className={`min-h-[44px] px-4 py-2 font-display font-bold text-sm border-b-2 transition-colors shrink-0 ${
-            activeTab === "summary"
-              ? "border-leaf-600 text-leaf-700"
-              : "border-transparent text-ink-500 hover:text-ink-700"
-          }`}
-        >
-          Production Summary
-        </button>
-        <button
-          onClick={() => setActiveTab("production")}
-          className={`min-h-[44px] px-4 py-2 font-display font-bold text-sm border-b-2 transition-colors shrink-0 ${
-            activeTab === "production"
-              ? "border-leaf-600 text-leaf-700"
-              : "border-transparent text-ink-500 hover:text-ink-700"
-          }`}
-        >
-          Order Status Board
-        </button>
-        <button
-          onClick={() => setActiveTab("packing")}
-          className={`min-h-[44px] px-4 py-2 font-display font-bold text-sm border-b-2 transition-colors shrink-0 ${
-            activeTab === "packing"
-              ? "border-turmeric-600 text-turmeric-700"
-              : "border-transparent text-ink-500 hover:text-ink-700"
-          }`}
-        >
-          Packing List
-        </button>
-      </div>
+            <button
+              onClick={() => setActiveTab("summary")}
+              className={`min-h-[44px] px-4 py-2 font-display font-bold text-sm border-b-2 transition-colors shrink-0 ${activeTab === "summary"
+                  ? "border-leaf-600 text-leaf-700"
+                  : "border-transparent text-ink-500 hover:text-ink-700"
+                }`}
+            >
+              {t("kitchen.tab.summary")}
+            </button>
+            <button
+              onClick={() => setActiveTab("production")}
+              className={`min-h-[44px] px-4 py-2 font-display font-bold text-sm border-b-2 transition-colors shrink-0 ${activeTab === "production"
+                  ? "border-leaf-600 text-leaf-700"
+                  : "border-transparent text-ink-500 hover:text-ink-700"
+                }`}
+            >
+              {t("kitchen.tab.board")}
+            </button>
+            <button
+              onClick={() => setActiveTab("packing")}
+              className={`min-h-[44px] px-4 py-2 font-display font-bold text-sm border-b-2 transition-colors shrink-0 ${activeTab === "packing"
+                  ? "border-turmeric-600 text-turmeric-700"
+                  : "border-transparent text-ink-500 hover:text-ink-700"
+                }`}
+            >
+              {t("kitchen.tab.packing")}
+            </button>
+          </div>
 
-      {/* ── Tab Content ── */}
-      <div className="mt-4">
-        {activeTab === "summary" && (
-          <KitchenProductionSummary
-            orders={orders}
-            zoneMap={zoneMap}
-            customerMap={customerMap}
-          />
-        )}
+          {/* ── Tab Content ── */}
+          <div className="mt-4">
+            {activeTab === "summary" && (
+              <KitchenProductionSummary
+                orders={orders}
+                zoneMap={zoneMap}
+                customerMap={customerMap}
+              />
+            )}
 
-        {activeTab === "production" && (
-          <KitchenProductionTable
-            orders={orders}
-            zoneMap={zoneMap}
-            partnerMap={partnerMap}
-            customerMap={customerMap}
-            onAdvanceStatus={advanceStatus}
-            advancingOrders={advancingOrders}
-          />
-        )}
+            {activeTab === "production" && (
+              <KitchenProductionTable
+                orders={orders}
+                zoneMap={zoneMap}
+                partnerMap={partnerMap}
+                customerMap={customerMap}
+                onAdvanceStatus={advanceStatus}
+                advancingOrders={advancingOrders}
+              />
+            )}
 
-        {activeTab === "packing" && <PackingList areaGroups={areaGroups} />}
-      </div>
+            {activeTab === "packing" && <PackingList areaGroups={areaGroups} />}
+          </div>
         </>
       )}
     </div>

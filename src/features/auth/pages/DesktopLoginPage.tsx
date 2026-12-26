@@ -20,6 +20,8 @@ import { DesktopAuthLayout } from "../components/DesktopAuthLayout";
 import { DevLoginWidget } from "../components/__dev__/DevLoginWidget";
 import type { LoginFormValues } from "../types/auth.types";
 import { useAuth } from "../hooks/useAuth";
+import { useTranslation } from "@/shared/i18n/useTranslation";
+import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
 
 const loginSchema = z.object({
   email: z
@@ -32,6 +34,7 @@ const loginSchema = z.object({
 });
 
 export function DesktopLoginPage() {
+  const { t } = useTranslation();
   const location = useLocation();
   const { error: globalAuthError } = useAuth();
   const [formError, setFormError] = useState<string | null>(null);
@@ -92,7 +95,7 @@ export function DesktopLoginPage() {
     setResetLoading(true);
     try {
       await resetPassword(resetEmail.trim());
-      toast.success("Password reset link sent to your email!");
+      toast.success(t("auth.resetLinkSent"));
       setForgotPasswordMode(false);
     } catch (err) {
       setFormError(mapAuthError(err, "resetPassword"));
@@ -105,6 +108,9 @@ export function DesktopLoginPage() {
     <DesktopAuthLayout>
       {/* SOLID CARD */}
       <div className="w-full bg-white p-6 md:p-8 rounded-[32px] border border-[#e8ded2] shadow-[0_8px_30px_rgb(0,0,0,0.06)] animate-in fade-in duration-500">
+        <div className="flex justify-end mb-2">
+          <LanguageSwitcher compact />
+        </div>
         {forgotPasswordMode ? (
           <form
             onSubmit={handleResetPassword}
@@ -113,10 +119,10 @@ export function DesktopLoginPage() {
           >
             <div>
               <h1 className="font-display text-3xl font-bold text-[#2c150c] tracking-tight">
-                Reset password
+                {t("auth.resetPassword")}
               </h1>
               <p className="mt-2 text-sm text-[#6e584f] font-medium">
-                Enter your email and we'll send a reset link.
+                {t("auth.resetSubtitle")}
               </p>
             </div>
 
@@ -127,8 +133,8 @@ export function DesktopLoginPage() {
                 </div>
                 <input
                   type="email"
-                  aria-label="Email address for password reset"
-                  placeholder="Email address"
+                  aria-label={t("auth.email")}
+                  placeholder={t("auth.email")}
                   required
                   autoCapitalize="none"
                   autoCorrect="off"
@@ -156,7 +162,7 @@ export function DesktopLoginPage() {
               {resetLoading ? (
                 <span className="animate-spin h-5 w-5 border-2 border-white/30 border-t-white rounded-full" />
               ) : (
-                "Send reset link"
+                t("auth.sendResetLink")
               )}
             </button>
 
@@ -177,7 +183,7 @@ export function DesktopLoginPage() {
               }}
               className="mt-4 w-full text-center text-sm font-semibold text-[#5c1417] hover:underline"
             >
-              Back to sign in
+              {t("auth.backToSignIn")}
             </button>
           </form>
         ) : (
@@ -188,13 +194,13 @@ export function DesktopLoginPage() {
           >
             <div>
               <h1 className="font-display text-[28px] md:text-[32px] font-bold text-[#2c150c] tracking-tight leading-none flex items-center gap-2">
-                Welcome back{" "}
+                {t("auth.welcomeBack")}{" "}
                 <span className="text-3xl" aria-hidden="true">
                   👋
                 </span>
               </h1>
               <p className="mt-2 text-[15px] text-[#6e584f] font-medium">
-                Sign in to manage today's tiffin.
+                {t("auth.tiffinSubtitle")}
               </p>
             </div>
 
@@ -206,8 +212,8 @@ export function DesktopLoginPage() {
                   </div>
                   <input
                     type="email"
-                    aria-label="Email address"
-                    placeholder="Email address"
+                    aria-label={t("auth.email")}
+                    placeholder={t("auth.email")}
                     autoComplete="email"
                     required
                     autoCapitalize="none"
@@ -230,8 +236,8 @@ export function DesktopLoginPage() {
                   </div>
                   <input
                     type={showPassword ? "text" : "password"}
-                    aria-label="Password"
-                    placeholder="Password"
+                    aria-label={t("auth.password")}
+                    placeholder={t("auth.password")}
                     autoComplete="current-password"
                     required
                     className="h-11 md:h-12 w-full rounded-xl border border-[#e8ded2] bg-white pl-12 pr-12 text-[15px] text-[#2c150c] placeholder:text-[#8c746a] focus:outline-none focus:border-[#5c1417] focus:ring-1 focus:ring-[#5c1417] transition-all"
@@ -265,7 +271,7 @@ export function DesktopLoginPage() {
                 }}
                 className="text-sm font-semibold text-[#5c1417] hover:underline"
               >
-                Forgot password?
+                {t("auth.forgotPassword")}
               </button>
             </div>
 
@@ -286,14 +292,14 @@ export function DesktopLoginPage() {
               {isSubmitting ? (
                 <span className="animate-spin h-5 w-5 border-2 border-white/30 border-t-white rounded-full" />
               ) : (
-                "Sign in"
+                t("auth.signIn")
               )}
             </button>
 
             <div className="relative flex items-center justify-center w-full my-2">
               <div className="w-full border-t border-[#e8ded2]" />
               <span className="absolute bg-white px-4 text-xs font-bold text-[#5a4a44] uppercase tracking-widest rounded-full">
-                Or
+                {t("auth.or")}
               </span>
             </div>
 
@@ -329,18 +335,18 @@ export function DesktopLoginPage() {
                       d="M12 24c3.24 0 5.955-1.073 7.94-2.918l-3.83-3.073c-1.077.727-2.463 1.163-4.11 1.163a7.08 7.08 0 0 1-6.734-4.856l-4.21 2.388C2.805 20.967 7.03 24 12 24z"
                     />
                   </svg>
-                  Sign in with Google
+                  {t("auth.signInWithGoogle")}
                 </>
               )}
             </button>
 
             <p className="mt-1 text-center text-[15px] text-[#6e584f] font-medium">
-              New to Mysuru Paakashale?{" "}
+              {t("auth.newToApp")}{" "}
               <Link
                 to="/signup"
                 className="font-bold text-[#5c1417] hover:underline"
               >
-                Create Account
+                {t("auth.createAccount")}
               </Link>
             </p>
           </form>
@@ -349,19 +355,19 @@ export function DesktopLoginPage() {
         <DevLoginWidget />
 
         <p className="mt-4 text-[11px] text-[#5a4a44] text-center px-4 leading-tight">
-          By continuing, you agree to our{" "}
+          {t("auth.termsPrefix")}{" "}
           <Link
             to="/terms"
             className="font-semibold text-[#5c1417] hover:underline"
           >
-            Terms of Service
+            {t("auth.terms")}
           </Link>{" "}
-          and{" "}
+          {t("auth.and")}{" "}
           <Link
             to="/privacy"
             className="font-semibold text-[#5c1417] hover:underline"
           >
-            Privacy Policy
+            {t("auth.privacy")}
           </Link>
           .
         </p>

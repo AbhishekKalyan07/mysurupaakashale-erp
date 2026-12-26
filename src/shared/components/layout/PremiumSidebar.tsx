@@ -2,9 +2,11 @@ import { useState, useEffect } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { cn } from "@/shared/lib/cn";
-import { ROLE_LABELS, type Role } from "@/shared/constants/roles";
+import { type Role } from "@/shared/constants/roles";
 import { NAV_ITEMS_BY_ROLE } from "./navConfig";
 import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
+import { useTranslation } from "@/shared/i18n/useTranslation";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface PremiumSidebarProps {
   role: Role;
@@ -16,6 +18,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
   const items = NAV_ITEMS_BY_ROLE[role];
   const location = useLocation();
   const { triggerInstall } = usePWAInstall();
+  const { t } = useTranslation();
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       return localStorage.getItem("sidebar_collapsed") === "true";
@@ -76,10 +79,10 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
               )}
             >
               <p className="font-display text-[14px] font-bold text-primary tracking-wide leading-tight">
-                Mysuru Paakashale
+                {t("common.appName")}
               </p>
               <p className="text-[10px] uppercase tracking-[0.18em] text-primary/80 font-semibold leading-tight">
-                {ROLE_LABELS[role]}
+                {t(`nav.role.${role}` as TranslationKey)}
               </p>
             </div>
           </div>
@@ -88,7 +91,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
           <button
             onClick={() => setIsCollapsed(!isCollapsed)}
             className="hidden lg:flex w-7 h-7 items-center justify-center rounded-lg text-primary/50 hover:text-primary hover:bg-primary/10 transition-colors shrink-0"
-            aria-label="Toggle Sidebar"
+            aria-label={t("nav.toggleSidebar")}
           >
             {isCollapsed ? (
               <ChevronRight size={16} />
@@ -101,7 +104,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
           <button
             onClick={onClose}
             className="lg:hidden flex w-11 h-11 min-w-[44px] min-h-[44px] items-center justify-center rounded-lg text-primary/50 hover:text-primary hover:bg-primary/10 transition-colors shrink-0 ml-auto"
-            aria-label="Close Sidebar"
+            aria-label={t("nav.closeSidebar")}
           >
             <X size={20} />
           </button>
@@ -109,7 +112,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
 
         {/* Navigation */}
         <nav
-          aria-label="Primary navigation"
+          aria-label={t("nav.primaryNav")}
           className="flex-1 space-y-6 px-3 py-5 overflow-y-auto overflow-x-hidden scrollbar-thin"
         >
           {items.map((group, groupIdx) => (
@@ -121,11 +124,12 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                     isCollapsed ? "lg:opacity-0 lg:h-0" : "opacity-100 h-auto",
                   )}
                 >
-                  {group.groupLabel}
+                  {group.groupLabelKey ? t(group.groupLabelKey) : group.groupLabel}
                 </div>
               )}
               <div className="space-y-0.5">
-                {group.items.map(({ label, to, icon: Icon }) => {
+                {group.items.map(({ label, labelKey, to, icon: Icon }) => {
+                  const displayLabel = labelKey ? t(labelKey) : label;
                   const isGetApp = to === "#get-app";
 
                   if (isGetApp) {
@@ -136,7 +140,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                           triggerInstall();
                           onClose();
                         }}
-                        title={isCollapsed ? label : undefined}
+                        title={isCollapsed ? displayLabel : undefined}
                         className={cn(
                           "w-full flex items-center gap-3 rounded-[12px] px-3 py-2.5 text-sm font-medium",
                           "transition-all duration-150 group relative",
@@ -155,9 +159,9 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                             isCollapsed ? "lg:opacity-0 lg:w-0" : "opacity-100 w-auto",
                           )}
                         >
-                          {label}
+                          {displayLabel}
                           <span className="text-[9px] font-bold uppercase tracking-wider bg-secondary/15 text-secondary px-1.5 py-0.5 rounded-full border border-secondary/20">
-                            Free
+                            {t("nav.free")}
                           </span>
                         </span>
                       </button>
@@ -193,7 +197,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                       to={to}
                       end={to === "/dashboard"}
                       onClick={onClose}
-                      title={isCollapsed ? label : undefined}
+                      title={isCollapsed ? displayLabel : undefined}
                       className={({ isActive: navLinkActive }) => {
                         const isActive = isItemActive(navLinkActive);
                         return cn(
@@ -231,7 +235,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
                                   : "opacity-100 w-auto",
                               )}
                             >
-                              {label}
+                              {displayLabel}
                             </span>
                           </>
                         );
@@ -254,7 +258,7 @@ export function PremiumSidebar({ role, isOpen, onClose }: PremiumSidebarProps) {
           >
             <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse shrink-0" />
             <span className="text-[10px] text-primary/50 font-medium truncate">
-              System Online
+              {t("nav.systemOnline")}
             </span>
           </div>
         </div>

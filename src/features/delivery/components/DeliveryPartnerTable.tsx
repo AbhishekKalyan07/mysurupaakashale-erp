@@ -4,6 +4,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { OrderCard } from "@/shared/components/ui/OrderCard";
 import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import type { Order, OrderStatus } from "@/shared/types";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 interface Props {
   orders: Order[];
@@ -32,11 +33,13 @@ export function DeliveryPartnerTable({
   sessionStatus,
   currentDeliveryPartnerId,
 }: Props) {
+  const { t } = useTranslation();
+
   if (orders.length === 0) {
     return (
       <EmptyState
-        title="No deliveries in this shift"
-        description="You don't have any orders assigned for the selected shift."
+        title={t("delivery.noDeliveriesTitle")}
+        description={t("delivery.noDeliveriesDesc")}
         icon={<CheckCircle2 size={40} className="text-success" />}
       />
     );
@@ -104,10 +107,10 @@ export function DeliveryPartnerTable({
           <CheckCircle2 size={44} className="text-success" />
           <div>
             <h3 className="font-display font-bold text-lg text-text">
-              All deliveries completed!
+              {t("delivery.allCompletedTitle")}
             </h3>
             <p className="text-sm text-text-muted mt-1">
-              Please finalize your session to log the route completion.
+              {t("delivery.allCompletedDesc")}
             </p>
           </div>
           <Button
@@ -117,7 +120,7 @@ export function DeliveryPartnerTable({
             onClick={onCompleteRoute}
             isLoading={isCompletingRoute}
           >
-            Complete Route
+            {t("delivery.completeRoute")}
           </Button>
         </Card>
       )}
@@ -126,10 +129,10 @@ export function DeliveryPartnerTable({
         <Card className="p-6 bg-surface-2 text-center border-border mt-4">
           <CheckCircle2 size={32} className="mx-auto text-success mb-2" />
           <h3 className="font-display font-bold text-base text-text">
-            Route Completed
+            {t("delivery.routeCompletedTitle")}
           </h3>
           <p className="text-sm text-text-muted mt-1">
-            You have successfully finished today's route.
+            {t("delivery.routeCompletedDesc")}
           </p>
         </Card>
       )}

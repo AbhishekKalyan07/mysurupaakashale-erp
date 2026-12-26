@@ -10,6 +10,7 @@ import { queryKeys } from "@/shared/lib/queryKeys";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { Subscription, MealPlan, MealPreference } from "@/shared/types";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 interface EditSubscriptionModalProps {
   subscription: Subscription;
@@ -22,6 +23,7 @@ export function EditSubscriptionModal({
   plan,
   onClose,
 }: EditSubscriptionModalProps) {
+  const { t } = useTranslation();
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
@@ -89,7 +91,7 @@ export function EditSubscriptionModal({
       (p, i) =>
         p.mealType !== subscription.mealPreferences[i].mealType ||
         (p.selectedOptionId || null) !==
-          (subscription.mealPreferences[i].selectedOptionId || null),
+        (subscription.mealPreferences[i].selectedOptionId || null),
     );
   })();
   const hasChanges = hasQuantityChange || hasMealPrefsChange;
@@ -115,18 +117,18 @@ export function EditSubscriptionModal({
       queryClient.invalidateQueries({
         queryKey: queryKeys.subscriptions.active(subscription.customerId),
       });
-      toast.success("Subscription updated successfully.");
+      toast.success(t("customer.toast.subUpdated"));
       onClose();
     },
     onError: (err: unknown) => {
-      toast.error(extractErrorMessage(err, "Failed to update subscription."));
+      toast.error(extractErrorMessage(err, t("customer.toast.subUpdateFailed")));
     },
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasChanges) {
-      toast.success("No changes to save.");
+      toast.success(t("customer.toast.noChanges"));
       onClose();
       return;
     }
@@ -147,7 +149,7 @@ export function EditSubscriptionModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close dialog"
+          aria-label={t("common.close")}
           className="absolute top-2 right-2 sm:top-4 sm:right-4 text-ink-500 hover:text-ink-600 min-w-[44px] min-h-[44px] flex items-center justify-center transition-colors"
         >
           <XCircle size={20} />
@@ -156,7 +158,7 @@ export function EditSubscriptionModal({
           id={titleId}
           className="text-xl font-bold font-serif text-ink-900 mb-2"
         >
-          Edit Meal Plan
+          {t("customer.modal.editPlanTitle")}
         </h2>
         <p className="text-ink-600 text-sm font-sans mb-6">
           Update your meal count or swap dish options for your enrolled meals.
@@ -166,14 +168,14 @@ export function EditSubscriptionModal({
         <form onSubmit={handleSubmit} className="space-y-6">
           <div className="flex justify-between items-center bg-rice-50 p-3 sm:p-4 rounded-xl border border-rice-200">
             <h3 className="font-sans font-bold text-ink-800 text-sm">
-              Number of People
+              {t("customer.modal.numberOfPeople")}
             </h3>
             <div className="flex items-center gap-2 bg-rice-100 rounded-lg p-1 border border-rice-300">
               <button
                 type="button"
                 onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                 className="w-11 h-11 min-w-[44px] min-h-[44px] bg-white rounded-lg shadow-sm text-ink-700 font-bold flex items-center justify-center text-lg transition-colors active:bg-rice-200"
-                aria-label="Decrease quantity"
+                aria-label={t("common.decreaseQty")}
               >
                 -
               </button>
@@ -184,7 +186,7 @@ export function EditSubscriptionModal({
                 type="button"
                 onClick={() => setQuantity((q) => Math.min(10, q + 1))}
                 className="w-11 h-11 min-w-[44px] min-h-[44px] bg-white rounded-lg shadow-sm text-ink-700 font-bold flex items-center justify-center text-lg transition-colors active:bg-rice-200"
-                aria-label="Increase quantity"
+                aria-label={t("common.increaseQty")}
               >
                 +
               </button>
@@ -310,7 +312,7 @@ export function EditSubscriptionModal({
 
           <div className="bg-rice-50 p-4 rounded-xl border border-rice-200">
             <div className="flex justify-between font-sans text-sm mb-2">
-              <span className="text-ink-600">New Daily Rate:</span>
+              <span className="text-ink-600">{t("customer.modal.newDailyRate")}</span>
               <span className="font-bold text-ink-900">
                 ₹{calculatedDailyPrice * quantity}
               </span>
@@ -324,14 +326,14 @@ export function EditSubscriptionModal({
               className="flex-1 font-sans min-h-[44px]"
               onClick={onClose}
             >
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               type="submit"
               className="flex-1 font-sans min-h-[44px]"
               isLoading={updateMutation.isPending}
             >
-              Save Changes
+              {t("customer.modal.saveChanges")}
             </Button>
           </div>
         </form>

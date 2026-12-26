@@ -10,6 +10,8 @@ import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import { ChefHat, Search } from "lucide-react";
 import { OrderCard } from "@/shared/components/ui/OrderCard";
 import { formatAllottedId } from "@/shared/utils/displayId";
+import { useTranslation } from "@/shared/i18n/useTranslation";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface Props {
   orders: Order[];
@@ -20,6 +22,8 @@ interface Props {
   advancingOrders: Set<string>;
 }
 
+const UNASSIGNED_AREA_VALUE = "__unassigned__";
+
 export function KitchenProductionTable({
   orders,
   zoneMap,
@@ -28,6 +32,7 @@ export function KitchenProductionTable({
   onAdvanceStatus,
   advancingOrders,
 }: Props) {
+  const { t } = useTranslation();
   // Filter States
   const [searchQuery, setSearchQuery] = useState("");
   const [mealFilter, setMealFilter] = useState<
@@ -44,7 +49,7 @@ export function KitchenProductionTable({
     orders.forEach((o) => {
       const area = o.zoneId
         ? zoneMap.get(o.zoneId) || o.zoneId
-        : "Unassigned Area";
+        : UNASSIGNED_AREA_VALUE;
       areas.add(area);
     });
     return Array.from(areas).sort();
@@ -62,7 +67,7 @@ export function KitchenProductionTable({
 
       const area = o.zoneId
         ? zoneMap.get(o.zoneId) || o.zoneId
-        : "Unassigned Area";
+        : UNASSIGNED_AREA_VALUE;
       if (areaFilter !== "all" && area !== areaFilter) return false;
 
       if (searchQuery.trim()) {
@@ -181,7 +186,7 @@ export function KitchenProductionTable({
           />
           <input
             type="search"
-            placeholder="Search customer or Order ID..."
+            placeholder={t("kitchen.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full h-11 sm:h-9 pl-9 pr-3 rounded-lg border border-rice-300 bg-white text-sm focus:ring-2 focus:ring-leaf-500 outline-none"
@@ -194,13 +199,12 @@ export function KitchenProductionTable({
             <button
               key={meal}
               onClick={() => setMealFilter(meal)}
-              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-colors uppercase ${
-                mealFilter === meal
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-colors uppercase ${mealFilter === meal
                   ? "bg-ink-900 text-white"
                   : "bg-surface-2 text-ink-500 border border-border hover:bg-surface-3"
-              }`}
+                }`}
             >
-              {meal}
+              {meal === "all" ? t("common.all") : t(`meal.${meal}` as TranslationKey)}
             </button>
           ))}
         </div>
@@ -209,24 +213,22 @@ export function KitchenProductionTable({
         <button
           type="button"
           onClick={() => setSpecialNotesOnly((prev) => !prev)}
-          className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-all flex items-center gap-1.5 border uppercase ${
-            specialNotesOnly
+          className={`min-h-[40px] px-3.5 py-1.5 rounded-full text-xs tracking-wider font-bold transition-all flex items-center gap-1.5 border uppercase ${specialNotesOnly
               ? "bg-amber-600 text-white border-amber-700 shadow-sm"
               : "bg-surface-2 text-ink-600 border-border hover:bg-surface-3"
-          }`}
+            }`}
           title={
             specialNotesOnly
-              ? "Disable special notes filter"
-              : "Filter orders with special instructions or packing notes"
+              ? t("kitchen.disableSpecialNotesTitle")
+              : t("kitchen.enableSpecialNotesTitle")
           }
         >
-          <span>⚠️ Special Notes Only</span>
+          <span>⚠️ {t("kitchen.specialNotesOnly")}</span>
           <span
-            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-              specialNotesOnly
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${specialNotesOnly
                 ? "bg-amber-800 text-white"
                 : "bg-rice-200 text-ink-700"
-            }`}
+              }`}
           >
             {specialNotesCount}
           </span>
@@ -238,12 +240,12 @@ export function KitchenProductionTable({
           onChange={(e) => setStatusFilter(e.target.value as any)}
           className="h-11 sm:h-9 px-3 rounded-lg border border-rice-300 bg-white text-sm focus:ring-2 focus:ring-leaf-500 outline-none w-full sm:w-auto"
         >
-          <option value="all">All Statuses</option>
-          <option value="scheduled">Scheduled</option>
-          <option value="packing">Packing</option>
-          <option value="packed">Packed</option>
-          <option value="ready_for_pickup">Ready for Pickup</option>
-          <option value="cancelled">Cancelled</option>
+          <option value="all">{t("kitchen.allStatuses")}</option>
+          <option value="scheduled">{t("status.scheduled")}</option>
+          <option value="packing">{t("status.packing")}</option>
+          <option value="packed">{t("status.packed")}</option>
+          <option value="ready_for_pickup">{t("status.ready_for_pickup")}</option>
+          <option value="cancelled">{t("status.cancelled")}</option>
         </select>
 
         {/* Area Filter */}
@@ -252,10 +254,10 @@ export function KitchenProductionTable({
           onChange={(e) => setAreaFilter(e.target.value)}
           className="h-11 sm:h-9 px-3 rounded-lg border border-rice-300 bg-white text-sm focus:ring-2 focus:ring-leaf-500 outline-none w-full sm:w-auto"
         >
-          <option value="all">All Areas</option>
+          <option value="all">{t("kitchen.allAreas")}</option>
           {uniqueAreas.map((area) => (
             <option key={area} value={area}>
-              {area}
+              {area === UNASSIGNED_AREA_VALUE ? t("kitchen.unassignedArea") : area}
             </option>
           ))}
         </select>
@@ -266,11 +268,11 @@ export function KitchenProductionTable({
         {filteredOrders.length === 0 ? (
           <EmptyState
             icon={<ChefHat size={40} className="text-primary/40" />}
-            title={specialNotesOnly ? "No special notes found" : "No orders found"}
+            title={specialNotesOnly ? t("kitchen.noSpecialNotes") : t("kitchen.noOrdersFound")}
             description={
               specialNotesOnly
-                ? "No active orders match the special notes filter under current criteria."
-                : "No orders match the current filters. Adjust your search or check back later."
+                ? t("kitchen.noSpecialNotesDesc")
+                : t("kitchen.noOrdersDesc")
             }
             action={
               specialNotesOnly ? (
@@ -279,7 +281,7 @@ export function KitchenProductionTable({
                   onClick={() => setSpecialNotesOnly(false)}
                   className="px-3.5 py-1.5 text-xs font-bold text-amber-900 bg-amber-100 border border-amber-300 rounded-lg hover:bg-amber-200 transition-colors"
                 >
-                  Clear Special Notes Filter
+                  {t("kitchen.clearSpecialNotes")}
                 </button>
               ) : undefined
             }
@@ -300,15 +302,15 @@ export function KitchenProductionTable({
                 : undefined;
               const partner = order.deliveryPartnerId
                 ? order.driverName ||
-                  partnerMap.get(order.deliveryPartnerId) ||
-                  formatAllottedId(
-                    undefined,
-                    order.deliveryPartnerId,
-                    "delivery_partner",
-                  )
+                partnerMap.get(order.deliveryPartnerId) ||
+                formatAllottedId(
+                  undefined,
+                  order.deliveryPartnerId,
+                  "delivery_partner",
+                )
                 : undefined;
               const plan =
-                order.source === "subscription" ? order.planTier : "One-Time";
+                order.source === "subscription" ? order.planTier : t("kitchen.oneTime");
 
               return (
                 <OrderCard

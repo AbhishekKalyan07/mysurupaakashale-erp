@@ -12,6 +12,8 @@ import { useAddons } from "@/features/admin/hooks/useAdminAddons";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { Subscription, MealType } from "@/shared/types";
+import { useTranslation } from "@/shared/i18n/useTranslation";
+import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface AddTodayAddonModalProps {
   subscription: Subscription;
@@ -26,6 +28,7 @@ export function AddTodayAddonModal({
   onClose,
   onSuccess,
 }: AddTodayAddonModalProps) {
+  const { t } = useTranslation();
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   useScrollLock(true);
@@ -48,12 +51,12 @@ export function AddTodayAddonModal({
 
   const allAddons: AddonItem[] = catalogAddons.length > 0
     ? catalogAddons.map((a) => ({
-        ...a,
-        unitPrice: a.price,
-        validMealSlots: a.applicableMealTypes || a.validMealSlots || [],
-        applicableMealTypes: a.applicableMealTypes || a.validMealSlots || [],
-        isActive: a.isActive !== false,
-      }))
+      ...a,
+      unitPrice: a.price,
+      validMealSlots: a.applicableMealTypes || a.validMealSlots || [],
+      applicableMealTypes: a.applicableMealTypes || a.validMealSlots || [],
+      isActive: a.isActive !== false,
+    }))
     : pricingService.getAvailableAddons();
 
   const getAddonsForMeal = (meal: MealType) => {
@@ -104,7 +107,7 @@ export function AddTodayAddonModal({
 
   const handleConfirm = async () => {
     if (!selectedAddon) {
-      toast.error("Please select an add-on.");
+      toast.error(t("customer.toast.selectAddon"));
       return;
     }
     setIsSubmitting(true);
@@ -116,7 +119,12 @@ export function AddTodayAddonModal({
         quantity,
       );
 
-      toast.success(`${selectedAddon.name} added to today's ${selectedMeal}!`);
+      toast.success(
+        t("customer.toast.addonAdded", {
+          addon: selectedAddon.name,
+          meal: t(`meal.${selectedMeal}` as TranslationKey),
+        }),
+      );
       // Refresh UI queries
       queryClient.invalidateQueries({ queryKey: ["orders"] });
       queryClient.invalidateQueries({ queryKey: ["todaysOrders"] });
@@ -129,7 +137,7 @@ export function AddTodayAddonModal({
       onClose();
     } catch (err: any) {
       console.error("Failed to add add-on:", err);
-      toast.error(extractErrorMessage(err, "Failed to add add-on."));
+      toast.error(extractErrorMessage(err, t("customer.toast.addonFailed")));
     } finally {
       setIsSubmitting(false);
     }
@@ -153,12 +161,12 @@ export function AddTodayAddonModal({
               id={titleId}
               className="text-xl sm:text-2xl font-bold font-display text-primary"
             >
-              Today's Add-on
+              {t("customer.modal.todaysAddonTitle")}
             </h2>
           </div>
           <button
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t("common.close")}
             className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-text-muted hover:text-primary hover:bg-primary/10 transition-colors"
           >
             <X size={18} />
@@ -168,12 +176,11 @@ export function AddTodayAddonModal({
         {eligibleMeals.length === 0 ? (
           <div className="mb-6">
             <p className="text-danger font-bold bg-danger/10 p-4 rounded-xl border border-danger/20 text-sm">
-              It is too late to add any add-ons for today based on the cut-off
-              times.
+              {t("customer.modal.addonCutoffClosed")}
             </p>
             <div className="mt-4 flex justify-end">
               <Button variant="secondary" onClick={onClose} className="w-full">
-                Close
+                {t("common.close")}
               </Button>
             </div>
           </div>
@@ -182,7 +189,7 @@ export function AddTodayAddonModal({
             {/* Meal Slot Selection */}
             <div>
               <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
-                Select Meal Slot
+                {t("customer.modal.selectMealSlot")}
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {allMeals.map((meal) => {
@@ -194,15 +201,14 @@ export function AddTodayAddonModal({
                       type="button"
                       disabled={!isEligible}
                       onClick={() => handleMealChange(meal)}
-                      className={`py-2 px-3 rounded-xl font-bold text-xs capitalize transition-all border ${
-                        isSelected
+                      className={`py-2 px-3 rounded-xl font-bold text-xs capitalize transition-all border ${isSelected
                           ? "bg-gold text-white border-gold shadow-sm"
                           : isEligible
                             ? "bg-primary/5 text-primary border-primary/10 hover:bg-primary/10"
                             : "bg-background-alt text-text-muted/40 border-dashed border-primary/10 cursor-not-allowed"
-                      }`}
+                        }`}
                     >
-                      {meal}
+                      {t(`meal.${meal}` as TranslationKey)}
                     </button>
                   );
                 })}
@@ -212,11 +218,15 @@ export function AddTodayAddonModal({
             {/* Add-on Catalog Selection */}
             <div>
               <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
-                Available Add-ons ({selectedMeal})
+                {t("customer.modal.availableAddons", {
+                  meal: t(`meal.${selectedMeal}` as TranslationKey),
+                })}
               </label>
               {availableAddons.length === 0 ? (
                 <p className="text-xs text-text-muted p-3 bg-primary/5 rounded-xl">
-                  No active add-ons available for {selectedMeal}.
+                  {t("customer.modal.noActiveAddons", {
+                    meal: t(`meal.${selectedMeal}` as TranslationKey),
+                  })}
                 </p>
               ) : (
                 <div className="space-y-2">
@@ -229,11 +239,10 @@ export function AddTodayAddonModal({
                         aria-pressed={isSelected}
                         data-testid={`addon-option-${addon.id}`}
                         onClick={() => setSelectedAddonId(addon.id)}
-                        className={`w-full text-left p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                          isSelected
+                        className={`w-full text-left p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${isSelected
                             ? "border-gold bg-gold/10 shadow-sm ring-1 ring-gold"
                             : "border-primary/10 bg-primary/5 hover:bg-primary/10"
-                        }`}
+                          }`}
                       >
                         <div className="space-y-0.5">
                           <p className="font-bold text-sm text-primary font-sans">
@@ -259,12 +268,12 @@ export function AddTodayAddonModal({
             {selectedAddon && (
               <div>
                 <label className="block text-xs font-bold text-primary mb-2 font-sans uppercase tracking-wider">
-                  Quantity
+                  {t("kitchen.quantity")}
                 </label>
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    aria-label="Decrease quantity"
+                    aria-label={t("common.decreaseQty")}
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
                     disabled={quantity <= 1}
                     className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-primary/20 flex items-center justify-center text-primary hover:bg-primary/10 disabled:opacity-40 transition-colors"
@@ -279,7 +288,7 @@ export function AddTodayAddonModal({
                   </span>
                   <button
                     type="button"
-                    aria-label="Increase quantity"
+                    aria-label={t("common.increaseQty")}
                     onClick={() => setQuantity(Math.min(10, quantity + 1))}
                     disabled={quantity >= 10}
                     className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl border border-primary/20 flex items-center justify-center text-primary hover:bg-primary/10 disabled:opacity-40 transition-colors"
@@ -299,18 +308,18 @@ export function AddTodayAddonModal({
                 <div className="flex justify-between items-center text-xs font-sans text-primary">
                   <span className="font-semibold">{selectedAddon.name}</span>
                   <span className="capitalize font-medium text-text-muted">
-                    {selectedMeal}
+                    {t(`meal.${selectedMeal}` as TranslationKey)}
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-xs font-sans text-text-muted">
-                  <span>Unit Price × Quantity:</span>
+                  <span>{t("customer.modal.unitPriceQty")}</span>
                   <span className="font-mono">
                     ₹{unitPrice} × {quantity}
                   </span>
                 </div>
                 <div className="pt-2 border-t border-primary/10 flex justify-between items-center">
                   <span className="text-xs font-bold font-sans text-primary uppercase tracking-wide">
-                    Total Amount:
+                    {t("customer.modal.totalAmount")}
                   </span>
                   <span
                     data-testid="addon-total-price"
@@ -330,7 +339,7 @@ export function AddTodayAddonModal({
                 onClick={onClose}
                 disabled={isSubmitting}
               >
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button
                 variant="primary"
@@ -340,7 +349,7 @@ export function AddTodayAddonModal({
                 isLoading={isSubmitting}
                 disabled={!selectedAddon || availableAddons.length === 0}
               >
-                Confirm Add-on
+                {t("customer.modal.confirmAddon")}
               </Button>
             </div>
           </div>

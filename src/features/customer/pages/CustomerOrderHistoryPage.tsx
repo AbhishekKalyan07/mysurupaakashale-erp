@@ -10,10 +10,13 @@ import { MealBadge } from "@/shared/components/ui/MealBadge";
 import { PackageOpen, Clock, Calendar, ChevronLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import type { Order } from "@/shared/types";
-import { format } from "date-fns";
+import { getCachedDateTimeFormatter } from "@/shared/lib/date";
+import { APP_CONFIG } from "@/shared/config/appConfig";
 import { GetAppInlineCard } from "../components/GetAppModal";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 export function CustomerOrderHistoryPage() {
+  const { t, locale } = useTranslation();
   const { firebaseUser } = useAuth();
   const navigate = useNavigate();
   const {
@@ -61,8 +64,8 @@ export function CustomerOrderHistoryPage() {
   if (error) {
     return (
       <ErrorState
-        title="Failed to load order history"
-        description="We couldn't retrieve your past orders. Please try again."
+        title={t("customer.failedLoadOrdersTitle")}
+        description={t("customer.failedLoadOrdersDesc")}
         onRetry={() => refetch()}
       />
     );
@@ -76,7 +79,7 @@ export function CustomerOrderHistoryPage() {
     <div className="max-w-4xl mx-auto px-4 py-8">
       <div className="mb-6 flex items-center gap-3">
         <button
-          aria-label="Back"
+          aria-label={t("common.back")}
           onClick={() => navigate(-1)}
           className="w-10 h-10 flex items-center justify-center rounded-full bg-surface-2 text-text-muted hover:bg-surface-3 transition-colors"
         >
@@ -84,10 +87,10 @@ export function CustomerOrderHistoryPage() {
         </button>
         <div>
           <span className="text-xs uppercase font-sans tracking-widest text-ink-500 font-semibold">
-            My Account
+            {t("customer.myAccount")}
           </span>
           <h1 className="text-2xl sm:text-3xl font-serif font-bold text-ink-900 mt-0.5">
-            Order History
+            {t("customer.orderHistory")}
           </h1>
         </div>
       </div>
@@ -97,7 +100,7 @@ export function CustomerOrderHistoryPage() {
           <div className="bg-surface-1 rounded-xl p-2.5 sm:p-4 border border-border text-center">
             <div className="text-xl sm:text-2xl font-bold font-mono text-text">{orders.length}</div>
             <div className="text-[10px] sm:text-xs font-semibold text-text-muted uppercase tracking-tight sm:tracking-wider mt-1 truncate">
-              Loaded Orders
+              {t("customer.loadedOrders")}
             </div>
           </div>
           <div className="bg-success/10 rounded-xl p-2.5 sm:p-4 border border-success/20 text-center">
@@ -105,7 +108,7 @@ export function CustomerOrderHistoryPage() {
               {orders.filter((o) => o.status === "delivered").length}
             </div>
             <div className="text-[10px] sm:text-xs font-semibold text-success/80 uppercase tracking-tight sm:tracking-wider mt-1 truncate">
-              Delivered
+              {t("status.delivered")}
             </div>
           </div>
           <div className="bg-danger/10 rounded-xl p-2.5 sm:p-4 border border-danger/20 text-center">
@@ -117,7 +120,7 @@ export function CustomerOrderHistoryPage() {
               }
             </div>
             <div className="text-[10px] sm:text-xs font-semibold text-danger/80 uppercase tracking-tight sm:tracking-wider mt-1 truncate">
-              Cancelled
+              {t("status.cancelled")}
             </div>
           </div>
         </div>
@@ -130,8 +133,8 @@ export function CustomerOrderHistoryPage() {
         <div className="py-12">
           <EmptyState
             icon={<PackageOpen size={40} className="text-ink-500" />}
-            title="No Past Orders"
-            description="You haven't received or skipped any orders yet."
+            title={t("customer.noPastOrders")}
+            description={t("customer.noPastOrdersDesc")}
           />
         </div>
       ) : (
@@ -141,10 +144,16 @@ export function CustomerOrderHistoryPage() {
               const dayOrders = groupedOrders[date];
               // Format date nicely
               const [y, m, d] = date.split("-").map(Number);
-              const dateObj = new Date(y, m - 1, d);
+              const dateObj = new Date(Date.UTC(y, m - 1, d, 6, 30));
               const formattedDate = isNaN(dateObj.getTime())
                 ? date
-                : format(dateObj, "EEEE, MMM do, yyyy");
+                : getCachedDateTimeFormatter(locale, {
+                    weekday: "long",
+                    year: "numeric",
+                    month: "short",
+                    day: "numeric",
+                    timeZone: APP_CONFIG.timezone,
+                  }).format(dateObj);
 
               return (
                 <div key={date} className="space-y-3">
@@ -180,24 +189,24 @@ export function CustomerOrderHistoryPage() {
                           <div className="space-y-1.5 text-sm font-sans mt-3 border-t border-rice-200 pt-3">
                             <div className="flex justify-between text-ink-600">
                               <span className="font-medium text-xs">
-                                Items:
+                                {t("common.items")}:
                               </span>
                               <span
                                 className="font-bold text-ink-900 text-xs truncate max-w-[60%] text-right"
                                 title={
                                   order.itemsLabel ||
                                   order.mealName ||
-                                  "Standard Meal"
+                                  t("customer.standardMeal")
                                 }
                               >
                                 {order.itemsLabel ||
                                   order.mealName ||
-                                  "Standard Meal"}
+                                  t("customer.standardMeal")}
                               </span>
                             </div>
                             <div className="flex justify-between text-ink-600">
                               <span className="font-medium text-xs">
-                                Quantity:
+                                {t("customer.quantityLabel")}:
                               </span>
                               <span className="font-bold text-ink-900 text-xs">
                                 {order.mealQuantity || 1}
@@ -206,7 +215,7 @@ export function CustomerOrderHistoryPage() {
                             {order.deliveryWindow && (
                               <div className="flex justify-between text-ink-600">
                                 <span className="font-medium text-xs flex items-center gap-1">
-                                  <Clock size={12} /> Window:
+                                  <Clock size={12} /> {t("customer.windowLabel")}:
                                 </span>
                                 <span className="text-xs">
                                   {order.deliveryWindow.start}–
@@ -217,11 +226,12 @@ export function CustomerOrderHistoryPage() {
                             {order.deliveryResult &&
                               order.status === "failed_delivery" && (
                                 <div className="bg-danger/10 p-2 rounded-lg mt-2 text-danger text-xs font-medium">
-                                  Failed:{" "}
-                                  {order.deliveryResult.reasonCode.replaceAll(
-                                    "_",
-                                    " ",
-                                  )}
+                                  {t("customer.failedLabel", {
+                                    reason: order.deliveryResult.reasonCode.replaceAll(
+                                      "_",
+                                      " ",
+                                    ),
+                                  })}
                                 </div>
                               )}
                           </div>
@@ -237,7 +247,7 @@ export function CustomerOrderHistoryPage() {
           {hasNextPage && (
             <div className="flex justify-center mt-8">
               <button
-                aria-label="Load more"
+                aria-label={t("common.loadMore")}
                 onClick={() => fetchNextPage()}
                 disabled={isFetchingNextPage}
                 className="px-6 py-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold rounded-full border border-emerald-200 transition-colors flex items-center justify-center min-w-[140px]"
@@ -245,7 +255,7 @@ export function CustomerOrderHistoryPage() {
                 {isFetchingNextPage ? (
                   <div className="w-5 h-5 border-2 border-emerald-700/30 border-t-emerald-700 rounded-full animate-spin" />
                 ) : (
-                  "Load More"
+                  t("customer.loadMore")
                 )}
               </button>
             </div>
