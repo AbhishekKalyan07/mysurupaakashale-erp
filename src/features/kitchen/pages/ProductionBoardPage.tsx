@@ -4,7 +4,7 @@ import { DashboardCardsSkeleton } from "@/shared/components/feedback/SkeletonLoa
 import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { APP_CONFIG } from "@/shared/config/appConfig";
 import { getCachedDateTimeFormatter } from "@/shared/lib/date";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 // Hooks & Services
 import {

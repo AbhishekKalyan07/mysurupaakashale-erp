@@ -17,7 +17,7 @@ interface PauseSubscriptionModalProps {
 }
 
 import { getTodayIST, getModifiableMeals } from "@/shared/utils/dateUtils";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 export function PauseSubscriptionModal({
   subscription,

@@ -8,7 +8,7 @@ import { pricingService } from "@/shared/services/business/pricingService";
 import { useRemoveTodayMeal } from "@/features/customer/hooks/useMySubscription";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 export function CancelTodayModal({ subscription, onClose, skipDay }: any) {
   const { t } = useTranslation();

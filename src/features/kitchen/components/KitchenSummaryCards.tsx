@@ -1,7 +1,7 @@
 import type { ProductionProgress } from "@/shared/services/business/productionService";
 import { PremiumCard as Card } from "@/shared/components/ui/PremiumCard";
 import { ChefHat, Loader2, CheckCircle2, Inbox, Percent } from "lucide-react";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 interface Props {
   progress: ProductionProgress;

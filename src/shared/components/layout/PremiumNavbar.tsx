@@ -4,7 +4,7 @@ import { PremiumButton } from "@/shared/components/ui/PremiumButton";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { ROLES, type Role } from "@/shared/constants/roles";
 import { NotificationBell } from "@/features/notifications/components/NotificationBell";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 

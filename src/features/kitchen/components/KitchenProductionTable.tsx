@@ -10,7 +10,7 @@ import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import { ChefHat, Search } from "lucide-react";
 import { OrderCard } from "@/shared/components/ui/OrderCard";
 import { formatAllottedId } from "@/shared/utils/displayId";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface Props {

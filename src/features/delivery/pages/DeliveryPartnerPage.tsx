@@ -12,7 +12,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { APP_CONFIG } from "@/shared/config/appConfig";
 import type { OrderStatus } from "@/shared/types";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 function getDefaultMealType(): string {

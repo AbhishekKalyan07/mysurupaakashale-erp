@@ -23,7 +23,7 @@ import { cn } from "@/shared/lib/cn";
 import type { Role } from "@/shared/constants/roles";
 import { ROLES } from "@/shared/constants/roles";
 import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface BottomNavTab {

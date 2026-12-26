@@ -4,7 +4,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { OrderCard } from "@/shared/components/ui/OrderCard";
 import { EmptyState } from "@/shared/components/feedback/EmptyState";
 import type { Order, OrderStatus } from "@/shared/types";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 interface Props {
   orders: Order[];

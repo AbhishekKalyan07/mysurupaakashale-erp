@@ -13,7 +13,7 @@ import type { Order } from "@/shared/types";
 import { getCachedDateTimeFormatter } from "@/shared/lib/date";
 import { APP_CONFIG } from "@/shared/config/appConfig";
 import { GetAppInlineCard } from "../components/GetAppModal";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 export function CustomerOrderHistoryPage() {
   const { t, locale } = useTranslation();

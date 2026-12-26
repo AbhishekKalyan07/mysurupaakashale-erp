@@ -12,7 +12,7 @@ import { useAddons } from "@/features/admin/hooks/useAdminAddons";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { Subscription, MealType } from "@/shared/types";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface AddTodayAddonModalProps {

@@ -5,7 +5,7 @@ import { cn } from "@/shared/lib/cn";
 import { type Role } from "@/shared/constants/roles";
 import { NAV_ITEMS_BY_ROLE } from "./navConfig";
 import { usePWAInstall } from "@/shared/hooks/usePWAInstall";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface PremiumSidebarProps {

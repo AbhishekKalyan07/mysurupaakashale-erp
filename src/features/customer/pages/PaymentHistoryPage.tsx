@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { getCachedDateTimeFormatter } from "@/shared/lib/date";
 import { APP_CONFIG } from "@/shared/config/appConfig";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 import type {
   ManualPayment,

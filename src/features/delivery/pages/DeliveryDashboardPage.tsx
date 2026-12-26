@@ -10,7 +10,7 @@ import { DeliverySummaryCards } from "../components/DeliverySummaryCards";
 import { DeliveryFilters } from "../components/DeliveryFilters";
 import { DeliveryDispatchTable } from "../components/DeliveryDispatchTable";
 import { deliveryService } from "@/shared/services/business/deliveryService";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 export function DeliveryDashboardPage() {

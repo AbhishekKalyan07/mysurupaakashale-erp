@@ -1,5 +1,5 @@
 import { cn } from "@/shared/lib/cn";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 import type { MealType } from "@/shared/types";
 

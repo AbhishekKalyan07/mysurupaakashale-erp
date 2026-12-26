@@ -1,6 +1,6 @@
 import { cn } from "@/shared/lib/cn";
 import type { OrderStatus } from "@/shared/types";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 interface StatusChipProps {

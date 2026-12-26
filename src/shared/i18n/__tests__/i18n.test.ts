@@ -1,7 +1,8 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { LanguageProvider, useTranslation } from "../LanguageContext";
+import { LanguageProvider } from "../LanguageContext";
+import { useTranslation } from "../useTranslation";
 import en from "../locales/en";
 import kn from "../locales/kn";
 

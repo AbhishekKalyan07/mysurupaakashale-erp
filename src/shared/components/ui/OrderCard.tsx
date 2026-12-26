@@ -14,7 +14,7 @@ import { MealBadge } from "./MealBadge";
 import { PremiumButton } from "./PremiumButton";
 import type { Order, OrderStatus } from "@/shared/types";
 import { formatAllottedId, isFormattedDisplayId } from "@/shared/utils/displayId";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 // ─────────────────────────────────────────────────────────────────────────────

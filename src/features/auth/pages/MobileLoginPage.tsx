@@ -20,7 +20,7 @@ import { MobileAuthLayout } from "../components/MobileAuthLayout";
 import { DevLoginWidget } from "../components/__dev__/DevLoginWidget";
 import type { LoginFormValues } from "../types/auth.types";
 import { useAuth } from "../hooks/useAuth";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
 
 const loginSchema = z.object({

@@ -15,7 +15,7 @@ import { getModifiableMeals } from "@/shared/utils/dateUtils";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { XCircle } from "lucide-react";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 interface ResumeDeliveryModalProps {
   subscription: Subscription;

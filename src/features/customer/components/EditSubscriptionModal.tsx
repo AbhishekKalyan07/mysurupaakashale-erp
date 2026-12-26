@@ -10,7 +10,7 @@ import { queryKeys } from "@/shared/lib/queryKeys";
 import { useScrollLock } from "@/shared/hooks/useScrollLock";
 import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import type { Subscription, MealPlan, MealPreference } from "@/shared/types";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 
 interface EditSubscriptionModalProps {
   subscription: Subscription;

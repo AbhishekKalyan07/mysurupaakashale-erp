@@ -50,7 +50,7 @@ import { Edit2, PlusCircle } from "lucide-react";
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
 import { getModifiableMeals, getTodayIST } from "@/shared/utils/dateUtils";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 export function SubscriptionDetailsPage() {

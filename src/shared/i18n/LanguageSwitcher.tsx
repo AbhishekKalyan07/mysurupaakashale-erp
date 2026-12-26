@@ -1,5 +1,5 @@
 import { Languages } from "lucide-react";
-import { useTranslation } from "./LanguageContext";
+import { useTranslation } from "./useTranslation";
 
 interface LanguageSwitcherProps {
   compact?: boolean;

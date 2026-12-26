@@ -7,7 +7,7 @@ import { useFocusTrap } from "@/shared/hooks/useFocusTrap";
 import { toast } from "react-hot-toast";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
 import { X } from "lucide-react";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import type { TranslationKey } from "@/shared/i18n/locales/en";
 
 function isSundayDateStr(dateStr: string): boolean {

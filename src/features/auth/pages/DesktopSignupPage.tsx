@@ -12,7 +12,7 @@ import {
 } from "../services/authService";
 import { DesktopAuthLayout } from "../components/DesktopAuthLayout";
 import type { SignupFormValues } from "../types/auth.types";
-import { useTranslation } from "@/shared/i18n/LanguageContext";
+import { useTranslation } from "@/shared/i18n/useTranslation";
 import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
 
 interface ExtendedSignupFormValues extends SignupFormValues {

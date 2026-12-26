@@ -1,31 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import en, { type TranslationKey } from "./locales/en";
-
-export type Language = "en" | "kn";
-export type TranslationParams = Record<string, string | number>;
+import {
+  interpolate,
+  LanguageContext,
+  LOCALE_MAP,
+  type Language,
+  type LanguageContextValue,
+  type TranslationParams,
+} from "./languageContextDef";
 
 const STORAGE_KEY = "mp_language";
-
-const LOCALE_MAP: Record<Language, string> = {
-  en: "en-IN",
-  kn: "kn-IN",
-};
-
-interface LanguageContextValue {
-  language: Language;
-  locale: string;
-  setLanguage: (lang: Language) => void;
-  t: (key: TranslationKey, params?: TranslationParams) => string;
-  isLoading: boolean;
-}
-
-function interpolate(template: string, params?: TranslationParams): string {
-  if (!params) return template;
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => {
-    const value = params[key];
-    return value !== undefined ? String(value) : match;
-  });
-}
 
 function readStoredLanguage(): Language {
   try {
@@ -51,19 +35,6 @@ function syncHtmlLang(lang: Language): void {
     document.documentElement.lang = lang;
   }
 }
-
-const defaultTranslate = (key: TranslationKey, params?: TranslationParams): string =>
-  interpolate(en[key] ?? key, params);
-
-const DEFAULT_CONTEXT: LanguageContextValue = {
-  language: "en",
-  locale: LOCALE_MAP.en,
-  setLanguage: () => {},
-  t: defaultTranslate,
-  isLoading: false,
-};
-
-const LanguageContext = createContext<LanguageContextValue>(DEFAULT_CONTEXT);
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>(readStoredLanguage);
@@ -129,8 +100,4 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
-}
-
-export function useTranslation(): LanguageContextValue {
-  return useContext(LanguageContext);
 }
