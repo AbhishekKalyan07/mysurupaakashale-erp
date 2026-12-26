@@ -38,7 +38,16 @@ describe('Holiday Security Rules', () => {
   const adminAuth = { uid: 'admin-1', email: 'admin@mysurupaakashale.com', customClaims: { role: 'admin' } };
   const customerAuth = { uid: 'cust-1', email: 'cust@example.com' };
   
-  const HOLIDAY_DATE = '2026-12-25';
+  function getFutureNonSundayDateIST(daysAhead = 2): string {
+    const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+    nowIst.setUTCDate(nowIst.getUTCDate() + daysAhead);
+    if (nowIst.getUTCDay() === 0) {
+      nowIst.setUTCDate(nowIst.getUTCDate() + 1);
+    }
+    return nowIst.toISOString().slice(0, 10);
+  }
+
+  const HOLIDAY_DATE = getFutureNonSundayDateIST(2);
   const HOLIDAY_ID = `holiday_${HOLIDAY_DATE}`;
   
   const VALID_HOLIDAY_DOC = {
