@@ -15,7 +15,11 @@ export function AnalyticsConsentBanner() {
     getAnalyticsConsent(),
   );
 
-  if (consent !== null) {
+  // Firebase Analytics is disabled in emulator mode, so no consent prompt is needed there.
+  if (
+    consent !== null ||
+    import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true"
+  ) {
     return null;
   }
 
@@ -28,10 +32,10 @@ export function AnalyticsConsentBanner() {
   };
 
   return (
-    <aside
+    <div
       role="region"
       aria-label="Analytics consent"
-      className="fixed bottom-20 sm:bottom-4 left-4 right-4 sm:left-auto sm:max-w-md z-30 rounded-2xl border border-rice-200 bg-white/95 backdrop-blur-md shadow-lg p-4 text-xs text-ink-700"
+      className="fixed bottom-20 sm:bottom-4 left-4 right-4 sm:right-auto lg:left-[276px] sm:max-w-sm z-30 rounded-2xl border border-rice-200 bg-white/95 backdrop-blur-md shadow-lg p-4 text-xs text-ink-700"
     >
       <p className="leading-relaxed">
         We use essential storage for sign-in and offline access. With your
@@ -59,6 +63,6 @@ export function AnalyticsConsentBanner() {
           Accept Analytics
         </button>
       </div>
-    </aside>
+    </div>
   );
 }
