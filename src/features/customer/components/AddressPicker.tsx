@@ -46,18 +46,40 @@ interface AddressPickerProps {
  * Forward geocode query → address suggestions via Nominatim (text search only).
  * No browser/device geolocation is used here.
  */
-async function searchAddress(query: string): Promise<NominatimResult[]> {
+const NOMINATIM_TIMEOUT_MS = 8000;
+
+async function searchAddress(
+  query: string,
+  signal?: AbortSignal,
+): Promise<NominatimResult[]> {
   if (query.length < 3) return [];
+  if (signal?.aborted) return [];
+
   const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + " Mysuru India")}&addressdetails=1&limit=6&countrycodes=in&email=admin@mysurupaakashale.in`;
+  const requestController = new AbortController();
+  const onParentAbort = () => requestController.abort();
+  signal?.addEventListener("abort", onParentAbort, { once: true });
+  const timeoutId = setTimeout(
+    () => requestController.abort(),
+    NOMINATIM_TIMEOUT_MS,
+  );
+
   try {
     const res = await fetch(url, {
       headers: { "Accept-Language": "en" },
+      signal: requestController.signal,
     });
     if (!res.ok) return [];
     return res.json();
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      return [];
+    }
     console.error("Nominatim search error:", error);
     return [];
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -100,31 +122,37 @@ export function AddressPicker({ onPick }: AddressPickerProps) {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Debounced Nominatim text search
+  // Debounced Nominatim text search with AbortController cancellation
   useEffect(() => {
-    let currentRequestId = Date.now();
+    const controller = new AbortController();
 
     if (debounceRef.current) clearTimeout(debounceRef.current);
     if (query.length < 3) {
       setSuggestions([]);
       setShowDropdown(false);
       setIsSearching(false);
-      return;
+      return () => {
+        controller.abort();
+      };
     }
     debounceRef.current = setTimeout(async () => {
-      const requestId = currentRequestId;
       setIsSearching(true);
-      const results = await searchAddress(query);
+      try {
+        const results = await searchAddress(query, controller.signal);
 
-      // Discard stale results if a newer request was started
-      if (currentRequestId !== requestId) return;
+        // Discard stale results if this effect was cleaned up or aborted
+        if (controller.signal.aborted) return;
 
-      setSuggestions(results);
-      setShowDropdown(results.length > 0);
-      setIsSearching(false);
+        setSuggestions(results);
+        setShowDropdown(results.length > 0);
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
+      }
     }, 500);
     return () => {
-      currentRequestId = -1;
+      controller.abort();
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query]);

@@ -187,7 +187,20 @@ jobs:
           path: playwright-report/
           retention-days: 30
 
-  # ─── Stage 5: npm audit ───────────────────────────────────────────────────
+  # ─── Stage 5: npm audit & Secret Scan ─────────────────────────────────────
+  secret-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks secret scan across git history
+        run: |
+          GITLEAKS_VERSION="8.24.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --verbose
+
   dependency-audit:
     name: Dependency Security Audit
     runs-on: ubuntu-24.04

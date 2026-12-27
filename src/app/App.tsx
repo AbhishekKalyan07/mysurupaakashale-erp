@@ -5,6 +5,7 @@ import { LanguageProvider } from "@/shared/i18n/LanguageContext";
 import { AppRouter } from "./AppRouter";
 import { Toaster } from "react-hot-toast";
 import { OfflineGuard } from "@/shared/components/feedback/OfflineState";
+import { AnalyticsConsentBanner } from "@/shared/components/feedback/AnalyticsConsentBanner";
 import { appCheckConfigError } from "@/shared/lib/firebase";
 
 export function App() {
@@ -55,6 +56,7 @@ export function App() {
         <AuthProvider>
           <OfflineGuard>
             <AppRouter />
+            <AnalyticsConsentBanner />
             <Toaster position="top-right" />
           </OfflineGuard>
         </AuthProvider>

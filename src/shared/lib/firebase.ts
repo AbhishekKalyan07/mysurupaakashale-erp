@@ -579,13 +579,17 @@ export async function getMessagingIfSupported(): Promise<any | null> {
   return messagingInstance;
 }
 
-// Analytics helper – returns Analytics instance if supported, otherwise null
+// Analytics helper – returns Analytics instance only when user consented and supported
 export async function initAnalytics(): Promise<any | null> {
   // Prevent unhandled rejections from Firebase SDK trying to fetch dynamic configs locally
   if (
     import.meta.env.DEV ||
     import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true"
   ) {
+    return null;
+  }
+  const { hasAnalyticsConsent } = await import("./analyticsConsent");
+  if (!hasAnalyticsConsent()) {
     return null;
   }
   try {

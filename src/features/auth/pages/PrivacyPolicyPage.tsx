@@ -238,13 +238,41 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2 className="font-display text-xl font-bold text-ink-900 mb-3">
-              7. Third-Party Services
+              7. Third-Party SDKs &amp; Services
             </h2>
-            <p>
-              Our Platform may contain links to third-party websites or
-              services. We are not responsible for their privacy practices. We
-              encourage you to review the privacy policies of any third-party
-              websites you visit.
+            <p className="mb-3">
+              We integrate a limited set of third-party services strictly to
+              operate the Platform. Each provider receives only the minimum
+              data needed for its function:
+            </p>
+            <ul className="list-disc pl-5 space-y-1.5">
+              <li>
+                <strong>Google Firebase</strong> (Authentication, Cloud
+                Firestore, Hosting): Receives account identity, authentication
+                tokens, subscription, order, and billing records to authenticate
+                users and persist operational data.
+              </li>
+              <li>
+                <strong>Sentry</strong> (Error &amp; Performance Monitoring):
+                Receives anonymized runtime error stack traces and performance
+                metrics to diagnose crashes. Session replay masks all text and
+                blocks media, and sensitive fields are redacted before upload.
+              </li>
+              <li>
+                <strong>EmailJS</strong> (Transactional Email): Receives
+                customer name, email address, and invoice/notification details
+                solely to deliver transactional billing and service emails.
+              </li>
+              <li>
+                <strong>OpenStreetMap / Nominatim</strong> (Address Search):
+                Receives manually typed search queries (never device GPS) when
+                looking up delivery addresses in Mysuru.
+              </li>
+            </ul>
+            <p className="mt-3">
+              Our Platform may also contain links to external websites. We are
+              not responsible for their privacy practices and encourage you to
+              review their privacy policies.
             </p>
           </section>
 
@@ -391,25 +419,40 @@ export function PrivacyPolicyPage() {
 
           <section>
             <h2 className="font-display text-xl font-bold text-ink-900 mb-3">
-              14. Contact Us
+              14. Contact Us &amp; DPDP Grievance Officer
             </h2>
             <p>
               If you have any questions, concerns, or requests regarding this
-              Privacy Policy or how we handle your data, please contact us:
+              Privacy Policy or how we handle your data under the Digital
+              Personal Data Protection (DPDP) Act, 2023, please contact our
+              Grievance Officer:
             </p>
             <div className="mt-3 bg-rice-50 border border-rice-200 rounded-xl p-4 space-y-1 text-sm">
               <p>
-                <strong>Mysuru Paakashale</strong>
+                <strong>Grievance Officer — Mysuru Paakashale</strong>
               </p>
               <p>Mysuru, Karnataka, India</p>
               <p>
-                Email:{" "}
+                Grievance Email:{" "}
+                <a
+                  href="mailto:mysurupaakashala@gmail.com"
+                  className="text-leaf-700 font-medium hover:underline"
+                >
+                  mysurupaakashala@gmail.com
+                </a>
+              </p>
+              <p>
+                General Support:{" "}
                 <a
                   href="mailto:support@mysurupaakashale.in"
                   className="text-leaf-700 font-medium hover:underline"
                 >
                   support@mysurupaakashale.in
                 </a>
+              </p>
+              <p>
+                Grievance Redressal: Requests are acknowledged promptly and
+                resolved within 30 days in accordance with applicable Indian law.
               </p>
               <p>
                 Website:{" "}
