@@ -3,7 +3,7 @@ title = "Gitleaks configuration for Mysuru Paakashale ERP"
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Allowlist 3 historical 2026 commits already remediated/deleted in HEAD (.lighthouseci, .env.local.bak, and old test fixtures)"
 commits = [
   "286d8a549594c407a3195b3ca515bd18e2b5b908",
