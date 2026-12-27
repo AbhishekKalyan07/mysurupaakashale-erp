@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { afterAll, vi } from 'vitest';
 
 // Unmock all firebase modules since we want to connect to the real emulators
 vi.unmock('firebase/app');
@@ -7,6 +7,11 @@ vi.unmock('firebase/firestore');
 vi.unmock('firebase/storage');
 
 vi.setConfig({ testTimeout: 30000, hookTimeout: 30000 });
+
+// Allow pending Firestore gRPC teardown console logs to flush before Vitest closes worker RPC
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 100));
+});
 
 process.env.VITE_USE_FIREBASE_EMULATORS = 'true';
 process.env.VITE_FIREBASE_PROJECT_ID = 'demo-test';

@@ -189,9 +189,18 @@ test.describe('PHASE E5 — Owner/Admin Meal Plan & Selectable Option Management
     await adminPage.locator('tbody tr', { hasText: 'Customer User' }).first().click();
     await expect(adminPage.locator('h2:has-text("Customer Details")')).toBeVisible({ timeout: 10000 });
 
-    // Open Subscriptions tab where "+ Create Subscription" is stably available
-    await adminPage.locator('button[role="tab"]:has-text("Subscriptions")').click();
-    const createSubBtnDisabled = adminPage.locator('button:has-text("+ Create Subscription")').first();
+    // Open Subscriptions tab and wait for it to become active, then wait for Active Records
+    // inside the tabpanel so we never click the transient modal header "+ Create Subscription" button.
+    const subscriptionsTab = adminPage.locator('button[role="tab"]:has-text("Subscriptions")');
+    await expect(subscriptionsTab).toBeVisible({ timeout: 10000 });
+    await subscriptionsTab.click();
+    await expect(subscriptionsTab).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
+
+    const tabPanel = adminPage.locator('[role="tabpanel"]');
+    await expect(tabPanel.getByText(/Active Records \(\d+\)/i)).toBeVisible({ timeout: 15000 });
+    const createSubBtnDisabled = tabPanel
+      .locator('button:has-text("+ Create Subscription")')
+      .first();
     await expect(createSubBtnDisabled).toBeVisible({ timeout: 15000 });
     await createSubBtnDisabled.click();
     await expect(adminPage.locator('h2:has-text("Create Subscription for Customer")')).toBeVisible({ timeout: 15000 });
