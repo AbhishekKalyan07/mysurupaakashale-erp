@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import {
   getAnalyticsConsent,
   setAnalyticsConsent,
@@ -37,12 +36,12 @@ export function AnalyticsConsentBanner() {
       <p className="leading-relaxed">
         We use essential storage for sign-in and offline access. With your
         permission, we also use Firebase Analytics to improve app reliability.{" "}
-        <Link
-          to="/privacy"
+        <a
+          href="/privacy"
           className="text-leaf-700 font-medium hover:underline"
         >
           Privacy Policy
-        </Link>
+        </a>
       </p>
       <div className="mt-3 flex items-center justify-end gap-2">
         <button
