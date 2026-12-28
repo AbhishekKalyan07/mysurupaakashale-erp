@@ -21,9 +21,17 @@ const adminAuth = getAuth();
 const ARTIFACT_DIR = 'C:/Users/Abhishek K/.gemini/antigravity-ide/brain/9e513a66-0909-421f-a0b8-559e47ff4930';
 
 const TEST_CUSTOMER_EMAIL = process.env.TEST_CUSTOMER_EMAIL || 'customer@mysuru.com';
-const TEST_CUSTOMER_PASSWORD = process.env.TEST_CUSTOMER_PASSWORD || 'emulator-test-password';
+const TEST_CUSTOMER_PASSWORD =
+  process.env.TEST_CUSTOMER_PASSWORD || process.env.TEST_USER_PASSWORD;
 const TEST_ADMIN_EMAIL = process.env.TEST_ADMIN_EMAIL || 'admin@mysuru.com';
-const TEST_ADMIN_PASSWORD = process.env.TEST_ADMIN_PASSWORD || 'emulator-test-password';
+const TEST_ADMIN_PASSWORD =
+  process.env.TEST_ADMIN_PASSWORD || process.env.TEST_USER_PASSWORD;
+if (!TEST_CUSTOMER_PASSWORD || !TEST_ADMIN_PASSWORD) {
+  console.error(
+    'BLOCKED: TEST_CUSTOMER_PASSWORD / TEST_ADMIN_PASSWORD (or TEST_USER_PASSWORD) must be set.',
+  );
+  process.exit(1);
+}
 
 async function run() {
   console.log('🚀 Starting Phase 3A Browser & UI Verification...');

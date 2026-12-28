@@ -14,6 +14,21 @@
  * This file must NEVER be imported by browser / Vite code.
  */
 
+export const ALLOWED_EMULATOR_PROJECT_IDS = new Set([
+  'demo-test',
+  'demo-paakashale',
+  'mysuru-test',
+]);
+
+const LOCALHOST_HOST_PORT_REGEX = /^(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})$/;
+
+function isValidLocalhostEmulatorHost(host: string): boolean {
+  const match = LOCALHOST_HOST_PORT_REGEX.exec(host.trim());
+  if (!match) return false;
+  const port = Number(match[2]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 export interface EnforceEmulatorGuardOptions {
   requireClientEmulatorFlag?: boolean;
 }
@@ -28,15 +43,24 @@ export function enforceEmulatorGuard(
 
   const errors: string[] = [];
 
-  // Both emulator host vars must be present
+  // Both emulator host vars must be present and strictly localhost-bound
   if (!firestoreEmu) {
     errors.push(
       'FIRESTORE_EMULATOR_HOST is not set (expected e.g. 127.0.0.1:8080)'
     );
+  } else if (!isValidLocalhostEmulatorHost(firestoreEmu)) {
+    errors.push(
+      `FIRESTORE_EMULATOR_HOST "${firestoreEmu}" must be a localhost/127.0.0.1/[::1]:<port> address`
+    );
   }
+
   if (!authEmu) {
     errors.push(
       'FIREBASE_AUTH_EMULATOR_HOST is not set (expected e.g. 127.0.0.1:9099)'
+    );
+  } else if (!isValidLocalhostEmulatorHost(authEmu)) {
+    errors.push(
+      `FIREBASE_AUTH_EMULATOR_HOST "${authEmu}" must be a localhost/127.0.0.1/[::1]:<port> address`
     );
   }
 
@@ -49,10 +73,14 @@ export function enforceEmulatorGuard(
     );
   }
 
-  // Reject obviously-production project IDs
-  if (projectId && !projectId.includes('demo') && !projectId.includes('test')) {
+  // Fail closed when project ID is unset or not in the exact emulator allowlist
+  if (!projectId || !projectId.trim()) {
     errors.push(
-      `Project ID "${projectId}" does not contain "demo" or "test" — refusing to target a production project`
+      'VITE_FIREBASE_PROJECT_ID (or FIREBASE_PROJECT_ID) is unset — failing closed'
+    );
+  } else if (!ALLOWED_EMULATOR_PROJECT_IDS.has(projectId.trim())) {
+    errors.push(
+      `Project ID "${projectId}" is not in the allowlisted emulator projects (${Array.from(ALLOWED_EMULATOR_PROJECT_IDS).join(', ')})`
     );
   }
 

@@ -33,13 +33,22 @@ if (!getApps().length) {
 const auth = getAuth();
 const db = getFirestore();
 
-const DEFAULT_TEST_PASSWORD = process.env.TEST_USER_PASSWORD || 'emulator-test-password';
+function requireTestPassword(envKey: string): string {
+  const value = process.env[envKey] || process.env.TEST_USER_PASSWORD;
+  if (!value || !value.trim()) {
+    console.error(
+      `BLOCKED: ${envKey} or TEST_USER_PASSWORD must be set in the environment.`,
+    );
+    process.exit(1);
+  }
+  return value;
+}
 
 const testUsers = [
-  { email: 'admin@mysuru.com', password: process.env.TEST_ADMIN_PASSWORD || DEFAULT_TEST_PASSWORD, role: 'admin', fullName: 'Test Admin' },
-  { email: 'customer@mysuru.com', password: process.env.TEST_CUSTOMER_PASSWORD || DEFAULT_TEST_PASSWORD, role: 'customer', fullName: 'Test Customer' },
-  { email: 'kitchen@mysuru.com', password: process.env.TEST_KITCHEN_PASSWORD || DEFAULT_TEST_PASSWORD, role: 'kitchen', fullName: 'Test Kitchen' },
-  { email: 'delivery@mysuru.com', password: process.env.TEST_DELIVERY_PASSWORD || DEFAULT_TEST_PASSWORD, role: 'delivery_partner', fullName: 'Test Delivery' },
+  { email: 'admin@mysuru.com', password: requireTestPassword('TEST_ADMIN_PASSWORD'), role: 'admin', fullName: 'Test Admin' },
+  { email: 'customer@mysuru.com', password: requireTestPassword('TEST_CUSTOMER_PASSWORD'), role: 'customer', fullName: 'Test Customer' },
+  { email: 'kitchen@mysuru.com', password: requireTestPassword('TEST_KITCHEN_PASSWORD'), role: 'kitchen', fullName: 'Test Kitchen' },
+  { email: 'delivery@mysuru.com', password: requireTestPassword('TEST_DELIVERY_PASSWORD'), role: 'delivery_partner', fullName: 'Test Delivery' },
 ];
 
 async function seedTestUsers() {

@@ -16,7 +16,11 @@ const auth = getAuth();
 async function main() {
   console.log('Seeding comprehensive Call-Center test data into Firebase Emulator...');
 
-  const testPass = 'local-emulator-pass';
+  const testPass = process.env.TEST_USER_PASSWORD;
+  if (!testPass || !testPass.trim()) {
+    console.error('BLOCKED: TEST_USER_PASSWORD must be set in the environment.');
+    process.exit(1);
+  }
   const now = new Date();
   const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
 
@@ -265,8 +269,8 @@ async function main() {
   }, { merge: true });
 
   console.log('✅ Call-Center test data successfully populated into emulator!');
-  console.log('Admin login: admin@test.com / local-emulator-pass');
-  console.log('Customer login: customer@test.com / local-emulator-pass');
+  console.log('Admin login: admin@test.com (password from TEST_USER_PASSWORD)');
+  console.log('Customer login: customer@test.com (password from TEST_USER_PASSWORD)');
   console.log(`Customer: Ramesh Kumar (ID: ${custUid})`);
   console.log(`Subscription: ${subId} (status: active, autoRenew: true)`);
   console.log(`Today's Meals seeded: Breakfast (₹40), Lunch (₹60), Dinner (₹60)`);

@@ -186,4 +186,45 @@ describe('enforceEmulatorGuard', () => {
       enforceEmulatorGuard({ requireClientEmulatorFlag: true })
     ).not.toThrow();
   });
+
+  // ── N: blocks when project ID is unset (fail closed) ─────────────────────
+  it('N: blocks when project ID is unset', () => {
+    restore = patchEnv({
+      ...SAFE_ENV,
+      VITE_FIREBASE_PROJECT_ID: undefined,
+      FIREBASE_PROJECT_ID: undefined,
+    });
+    expect(() => enforceEmulatorGuard()).toThrow('process.exit(1) called by guard');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  // ── O: blocks substring-spoofed project IDs not in exact allowlist ───────
+  it('O: blocks project ID containing "demo" or "test" substring if not allowlisted', () => {
+    restore = patchEnv({
+      ...SAFE_ENV,
+      VITE_FIREBASE_PROJECT_ID: 'mysuru-prod-demo-erp',
+    });
+    expect(() => enforceEmulatorGuard()).toThrow('process.exit(1) called by guard');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  // ── P: blocks non-localhost FIRESTORE_EMULATOR_HOST ──────────────────────
+  it('P: blocks non-localhost FIRESTORE_EMULATOR_HOST', () => {
+    restore = patchEnv({
+      ...SAFE_ENV,
+      FIRESTORE_EMULATOR_HOST: '10.0.0.5:8080',
+    });
+    expect(() => enforceEmulatorGuard()).toThrow('process.exit(1) called by guard');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  // ── Q: blocks non-localhost FIREBASE_AUTH_EMULATOR_HOST ──────────────────
+  it('Q: blocks non-localhost FIREBASE_AUTH_EMULATOR_HOST', () => {
+    restore = patchEnv({
+      ...SAFE_ENV,
+      FIREBASE_AUTH_EMULATOR_HOST: 'evil.example.com:9099',
+    });
+    expect(() => enforceEmulatorGuard()).toThrow('process.exit(1) called by guard');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
 });
