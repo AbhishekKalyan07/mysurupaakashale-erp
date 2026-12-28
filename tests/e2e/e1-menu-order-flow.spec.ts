@@ -69,6 +69,7 @@ test.describe('PHASE E1 — Owner Daily Menu -> Order Integration Flow', () => {
       stdio: 'inherit',
       env: {
         ...process.env,
+        TEST_USER_PASSWORD: process.env.TEST_USER_PASSWORD || 'local-emulator-pass',
         VITE_USE_FIREBASE_EMULATORS: 'true',
         FIRESTORE_EMULATOR_HOST: '127.0.0.1:8085',
         FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099',
