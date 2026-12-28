@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -17,8 +17,16 @@ import {
   resetPassword,
 } from "../services/authService";
 import { MobileAuthLayout } from "../components/MobileAuthLayout";
-import { DevLoginWidget } from "../components/__dev__/DevLoginWidget";
 import type { LoginFormValues } from "../types/auth.types";
+
+const DevLoginWidget =
+  import.meta.env.VITE_USE_FIREBASE_EMULATORS === "true"
+    ? lazy(() =>
+        import("../components/__dev__/DevLoginWidget").then((m) => ({
+          default: m.DevLoginWidget,
+        })),
+      )
+    : null;
 import { useAuth } from "../hooks/useAuth";
 import { useTranslation } from "@/shared/i18n/useTranslation";
 import { LanguageSwitcher } from "@/shared/i18n/LanguageSwitcher";
@@ -353,7 +361,11 @@ export function MobileLoginPage() {
           </form>
         )}
 
-        <DevLoginWidget />
+        {DevLoginWidget && (
+          <Suspense fallback={null}>
+            <DevLoginWidget />
+          </Suspense>
+        )}
 
         <p className="mt-5 text-[10px] text-[#5a4a44] text-center">
           {t("auth.termsPrefix")}{" "}

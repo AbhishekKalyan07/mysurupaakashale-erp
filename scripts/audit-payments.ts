@@ -1,9 +1,14 @@
 /**
- * Payment ↔ Subscription sync audit script.
+ * Payment ↔ Subscription sync audit script (Emulator-only).
  * Run with:  npx vite-node scripts/audit-payments.ts
  */
+import './automation/env';
+import { enforceEmulatorGuard } from '../src/shared/lib/environmentGuard.node';
+
+process.env.VITE_USE_FIREBASE_EMULATORS = 'true';
+enforceEmulatorGuard({ requireClientEmulatorFlag: true });
+
 import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { db } from '../src/shared/lib/firebase';
 
 interface PaymentDoc {
   id: string;
@@ -42,6 +47,7 @@ interface InvoiceDoc {
 }
 
 async function audit() {
+  const { db } = await import('../src/shared/lib/firebase');
   console.log('=== PAYMENT SYNC AUDIT ===\n');
 
   // 1. Fetch all payments
@@ -80,8 +86,7 @@ async function audit() {
       staleCount++;
       const daysAgo = Math.floor((Date.now() - createdAt.getTime()) / 86400000);
       console.log(`  🔴 Payment ${p.id}`);
-      console.log(`     Customer: ${p.customerName} (${p.customerId.slice(0, 8)}...)`);
-      console.log(`     Amount: ₹${p.amount} | Method: ${p.paymentMethod} | Ref: ${p.referenceNumber}`);
+      console.log(`     Customer: ${p.customerId.slice(0, 6)}*** | Method: ${p.paymentMethod}`);
       console.log(`     Payment Date: ${p.paymentDate} | Created: ${daysAgo} days ago`);
       console.log(`     Subscription: ${p.subscriptionId}`);
       console.log('');
@@ -96,8 +101,8 @@ async function audit() {
     const matchingInvoice = invoices.find(i => i.paymentId === p.id);
     if (!matchingInvoice) {
       missingInvoice++;
-      console.log(`  🔴 Payment ${p.id} (₹${p.amount}) — verified but NO invoice found`);
-      console.log(`     Customer: ${p.customerName} | Subscription: ${p.subscriptionId}`);
+      console.log(`  🔴 Payment ${p.id} — verified but NO invoice found`);
+      console.log(`     Customer: ${p.customerId.slice(0, 6)}*** | Subscription: ${p.subscriptionId}`);
       console.log('');
     }
   }

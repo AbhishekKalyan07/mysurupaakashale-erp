@@ -1,11 +1,58 @@
-process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8085';
-process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
+const ALLOWED_EMULATOR_PROJECT_IDS = new Set([
+  'demo-test',
+  'demo-paakashale',
+  'mysuru-test',
+]);
+const LOCALHOST_HOST_PORT_REGEX = /^(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})$/;
+
+function isValidLocalhostEmulatorHost(host) {
+  if (!host) return false;
+  const match = LOCALHOST_HOST_PORT_REGEX.exec(host.trim());
+  if (!match) return false;
+  const port = Number(match[2]);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+const firestoreEmu = process.env.FIRESTORE_EMULATOR_HOST;
+const authEmu = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+const projectId =
+  process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID;
+
+const guardErrors = [];
+if (!isValidLocalhostEmulatorHost(firestoreEmu)) {
+  guardErrors.push(
+    'FIRESTORE_EMULATOR_HOST must be set to a localhost/127.0.0.1/[::1]:<port> address',
+  );
+}
+if (!isValidLocalhostEmulatorHost(authEmu)) {
+  guardErrors.push(
+    'FIREBASE_AUTH_EMULATOR_HOST must be set to a localhost/127.0.0.1/[::1]:<port> address',
+  );
+}
+if (!projectId || !ALLOWED_EMULATOR_PROJECT_IDS.has(projectId.trim())) {
+  guardErrors.push(
+    `VITE_FIREBASE_PROJECT_ID / FIREBASE_PROJECT_ID must be one of: ${Array.from(ALLOWED_EMULATOR_PROJECT_IDS).join(', ')}`,
+  );
+}
+if (
+  process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
+  process.env.GOOGLE_APPLICATION_CREDENTIALS
+) {
+  guardErrors.push(
+    'Production credentials detected (FIREBASE_SERVICE_ACCOUNT_KEY or GOOGLE_APPLICATION_CREDENTIALS)',
+  );
+}
+if (guardErrors.length > 0) {
+  console.error('\n🚫  BLOCKED: seedCallCenterLocal.cjs cannot run outside the Firebase Emulator.\n');
+  guardErrors.forEach((e) => console.error(`   ✗  ${e}`));
+  process.exit(1);
+}
 
 const { getApps, initializeApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 
-const PROJECT_ID = 'demo-test';
+const PROJECT_ID = projectId.trim();
 
 if (!getApps().length) {
   initializeApp({ projectId: PROJECT_ID });
@@ -16,7 +63,11 @@ const auth = getAuth();
 async function main() {
   console.log('Seeding comprehensive Call-Center test data into Firebase Emulator...');
 
-  const testPass = 'local-emulator-pass';
+  const testPass = process.env.TEST_USER_PASSWORD;
+  if (!testPass || !testPass.trim()) {
+    console.error('BLOCKED: TEST_USER_PASSWORD must be set in the environment.');
+    process.exit(1);
+  }
   const now = new Date();
   const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
 
@@ -265,8 +316,8 @@ async function main() {
   }, { merge: true });
 
   console.log('✅ Call-Center test data successfully populated into emulator!');
-  console.log('Admin login: admin@test.com / local-emulator-pass');
-  console.log('Customer login: customer@test.com / local-emulator-pass');
+  console.log('Admin login: admin@test.com (password from TEST_USER_PASSWORD)');
+  console.log('Customer login: customer@test.com (password from TEST_USER_PASSWORD)');
   console.log(`Customer: Ramesh Kumar (ID: ${custUid})`);
   console.log(`Subscription: ${subId} (status: active, autoRenew: true)`);
   console.log(`Today's Meals seeded: Breakfast (₹40), Lunch (₹60), Dinner (₹60)`);

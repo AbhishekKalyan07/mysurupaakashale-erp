@@ -16,7 +16,11 @@ async function main() {
   const { orderService } = await import('../src/shared/services/business/orderService');
 
   // Authenticate as Admin so Firestore operations are fully authorized
-  const testPass = process.env.TEST_USER_PASSWORD || 'local-emulator-pass';
+  const testPass = process.env.TEST_USER_PASSWORD;
+  if (!testPass || !testPass.trim()) {
+    console.error('BLOCKED: TEST_USER_PASSWORD must be set in the environment.');
+    process.exit(1);
+  }
   await signInWithEmailAndPassword(auth, 'admin@test.com', testPass);
   console.log(`[generateDailyOrdersForDate] Authenticated as admin@test.com`);
 
