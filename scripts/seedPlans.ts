@@ -1,14 +1,16 @@
-import {
-  mealPlanRepository,
-  deriveMealPlanOptionIds,
-} from '../src/shared/services/firestore/mealPlanRepository';
 import type { MealSlotConfig } from '../src/shared/types/mealPlan.types';
-import './automation/env'; // to load .env variables for firebase
 import { enforceEmulatorGuard } from '../src/shared/lib/environmentGuard.node';
 
-enforceEmulatorGuard();
-
 async function seedPlans() {
+  process.env.VITE_USE_FIREBASE_EMULATORS = 'true';
+  enforceEmulatorGuard({ requireClientEmulatorFlag: true });
+
+  await import('./automation/env');
+  const {
+    mealPlanRepository,
+    deriveMealPlanOptionIds,
+  } = await import('../src/shared/services/firestore/mealPlanRepository');
+
   console.log('Seeding Meal Plans...');
 
   // Deactivate any existing plans first
