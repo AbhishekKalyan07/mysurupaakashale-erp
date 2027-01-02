@@ -28,7 +28,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import { PremiumBadge as Badge } from "@/shared/components/ui/PremiumBadge";
 import { HeroBanner } from "@/shared/components/ui/HeroBanner";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { doc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from "@/shared/lib/firebase";
 import { deliveryZoneRepository } from "@/shared/services/firestore/deliveryZoneRepository";
 import { resolveOperationalZoneAndKitchen, isMysuruCityPincode } from "@/shared/services/business/operationalRouter";
@@ -1141,7 +1141,19 @@ function TrialMealModal({ onClose, uid, addresses, plans, profile }: any) {
         return;
       }
 
-      await setDoc(doc(db, "orders", orderId), {
+      const trialPrice = plan?.pricingMatrix?.lunch;
+      if (typeof trialPrice !== "number" || trialPrice <= 0) {
+        alert("Trial meal pricing is currently unavailable. Please contact support.");
+        setLoading(false);
+        return;
+      }
+
+      const tomorrowIst = getTodayIST(
+        "Asia/Kolkata",
+        new Date(Date.now() + 86400000),
+      );
+      const batch = writeBatch(db);
+      batch.set(doc(db, "orders", orderId), {
         id: orderId,
         displayId: `ORD-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
         source: "one_time",
@@ -1151,13 +1163,13 @@ function TrialMealModal({ onClose, uid, addresses, plans, profile }: any) {
         customerPhone: profile?.phone,
         address: addressString,
         subscriptionId: null,
-        planId: plan?.id || null,
-        planTier: plan?.tier || "basic",
+        planId: plan.id,
+        planTier: plan.tier || "basic",
         mealType: "lunch", // Default trial is lunch
-        date: new Date(Date.now() + 86400000).toISOString().split("T")[0], // Tomorrow
+        date: tomorrowIst,
         itemsLabel: "Trial Meal (Lunch)",
         selectedOptionId: null,
-        price: plan?.pricingMatrix?.lunch || 65, // Use strict matrix price
+        price: trialPrice,
         currency: "INR",
         status: "scheduled",
         deliveryAddressId: addressId,
@@ -1170,6 +1182,12 @@ function TrialMealModal({ onClose, uid, addresses, plans, profile }: any) {
           serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
         updatedAt: serverTimestamp() as unknown as Timestamp,
       });
+      batch.set(doc(db, "trialClaims", uid), {
+        customerId: uid,
+        orderId,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
 
       await queryClient.invalidateQueries({ queryKey: ["hasPastOrders", uid] });
       setSuccess(true);
