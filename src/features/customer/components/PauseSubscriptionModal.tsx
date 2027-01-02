@@ -107,7 +107,7 @@ export function PauseSubscriptionModal({
             <PauseCircle size={22} />
           </div>
           <div>
-            <h2 id={titleId} className="text-xl font-bold font-serif text-ink-900">
+            <h2 id={titleId} className="text-xl font-bold font-display text-ink-900">
               {t("customer.pauseSubscription")}
             </h2>
             <p className="text-xs text-ink-600">

@@ -433,7 +433,7 @@ export function ProfilePage() {
 
       <Card>
         <div className="p-6">
-          <h2 className="text-lg font-serif font-bold text-leaf-800 mb-4">
+          <h2 className="text-lg font-display font-bold text-leaf-800 mb-4">
             Security & Notifications
           </h2>
 

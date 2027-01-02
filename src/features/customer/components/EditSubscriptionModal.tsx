@@ -156,7 +156,7 @@ export function EditSubscriptionModal({
         </button>
         <h2
           id={titleId}
-          className="text-xl font-bold font-serif text-ink-900 mb-2"
+          className="text-xl font-bold font-display text-ink-900 mb-2"
         >
           {t("customer.modal.editPlanTitle")}
         </h2>
