@@ -87,8 +87,10 @@ vi.mock("firebase/firestore", async (importOriginal) => {
     runTransaction: vi.fn(async (_db, callback) => {
       const mockTxn = {
         get: vi.fn().mockResolvedValue({ exists: () => false, data: () => ({}) }),
-        set: vi.fn((_ref, data) => {
-          capturedBatchSets.push(data);
+        set: vi.fn((ref, data) => {
+          if (ref?.collection !== "automationLocks") {
+            capturedBatchSets.push(data);
+          }
         }),
         update: vi.fn(),
         delete: vi.fn(),
