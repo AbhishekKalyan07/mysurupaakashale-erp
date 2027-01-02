@@ -80,7 +80,7 @@ export function BrowsePlansPage() {
         <div className="text-center mb-10">
           <div className="flex items-center justify-center gap-4 mb-3">
             <Leaf className="text-[#C59A45] w-5 h-5 rotate-[20deg] opacity-70" />
-            <h1 className="text-4xl font-serif font-bold text-[#2D2323]">
+            <h1 className="text-4xl font-display font-bold text-[#2D2323]">
               Choose Your Plan
             </h1>
             <Leaf className="text-[#C59A45] w-5 h-5 -rotate-[20deg] opacity-70" />
@@ -142,7 +142,7 @@ export function BrowsePlansPage() {
                 <div className="pt-6 px-5 pb-5 flex-1 flex flex-col">
                   <div className="text-center mb-3">
                     <h2
-                      className="text-2xl font-serif mb-0.5"
+                      className="text-2xl font-display mb-0.5"
                       style={{ color: primaryColor }}
                     >
                       {plan.name}

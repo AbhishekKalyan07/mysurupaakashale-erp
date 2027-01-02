@@ -517,7 +517,7 @@ export function SubscriptionWizardPage() {
       {/* Stepper Header */}
       <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 mb-6 sm:mb-8 border-b border-rice-300 pb-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-serif text-amber-950 font-bold">
+          <h1 className="text-xl sm:text-2xl font-display text-amber-950 font-bold">
             Subscribe to {plan?.name}
           </h1>
           <p className="text-ink-500 text-xs font-sans mt-0.5">
@@ -590,7 +590,7 @@ export function SubscriptionWizardPage() {
             </div>
           </div>
 
-          <h2 className="text-lg font-serif font-bold text-ink-900 flex items-center gap-2">
+          <h2 className="text-lg font-display font-bold text-ink-900 flex items-center gap-2">
             <Utensils className="text-emerald-600" size={20} /> Choose your
             daily meal preferences
           </h2>
@@ -742,7 +742,7 @@ export function SubscriptionWizardPage() {
       {/* STEP 2: Address Selection */}
       {step === 2 && (
         <div className="space-y-6">
-          <h2 className="text-lg font-serif font-bold text-ink-900 flex items-center gap-2">
+          <h2 className="text-lg font-display font-bold text-ink-900 flex items-center gap-2">
             <MapPin className="text-emerald-600" size={20} /> Choose Delivery
             Address
           </h2>
@@ -852,7 +852,7 @@ export function SubscriptionWizardPage() {
               onSubmit={handleSubmit(onAddressSubmit)}
               className="space-y-4 bg-rice-50 p-6 rounded-xl border border-rice-300"
             >
-              <h3 className="font-serif font-bold text-ink-900 text-base mb-2">
+              <h3 className="font-display font-bold text-ink-900 text-base mb-2">
                 Add New Address
               </h3>
 
@@ -963,7 +963,7 @@ export function SubscriptionWizardPage() {
       {/* STEP 3: Review and Confirm */}
       {step === 3 && plan && (
         <div className="space-y-6">
-          <h2 className="text-lg font-serif font-bold text-ink-900 flex items-center gap-2">
+          <h2 className="text-lg font-display font-bold text-ink-900 flex items-center gap-2">
             <CheckCircle className="text-emerald-600" size={20} /> Review your
             Subscription Details
           </h2>
@@ -1177,16 +1177,18 @@ export function SubscriptionWizardPage() {
 
                 <div className="border-t border-rice-300 pt-4 mb-4">
                   <div className="flex items-start gap-3">
-                    <div className="pt-1">
+                    <div className="flex items-center justify-center min-w-[44px] min-h-[44px] -mt-2">
                       <button
+                        type="button"
                         onClick={() => setAutoRenew(!autoRenew)}
-                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${autoRenew ? "bg-emerald-600" : "bg-rice-300"}`}
+                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${autoRenew ? "bg-emerald-600" : "bg-rice-300"}`}
                         role="switch"
                         aria-checked={autoRenew}
+                        aria-label="Toggle auto-renew"
                       >
                         <span
                           aria-hidden="true"
-                          className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${autoRenew ? "translate-x-2" : "-translate-x-2"}`}
+                          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${autoRenew ? "translate-x-5" : "translate-x-0.5"}`}
                         />
                       </button>
                     </div>
@@ -1206,7 +1208,7 @@ export function SubscriptionWizardPage() {
                 <Button
                   onClick={handleConfirmSubscription}
                   disabled={submittingDraft || !selectedAddressId || !areMealSelectionsValid}
-                  className="w-full font-sans font-semibold uppercase tracking-wider text-xs py-3"
+                  className="w-full font-sans font-semibold uppercase tracking-wider text-xs min-h-[44px] h-auto py-2.5"
                 >
                   {submittingDraft ? "Creating Draft..." : "Confirm & Proceed"}
                 </Button>
@@ -1229,7 +1231,7 @@ export function SubscriptionWizardPage() {
       {/* STEP 4: Payment */}
       {step === 4 && createdSubscriptionId && (
         <div className="space-y-6">
-          <h2 className="text-lg font-serif font-bold text-ink-900 flex items-center gap-2 mb-4">
+          <h2 className="text-lg font-display font-bold text-ink-900 flex items-center gap-2 mb-4">
             <CheckCircle className="text-emerald-600" size={20} /> Subscription
             Draft Created!
           </h2>

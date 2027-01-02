@@ -312,7 +312,7 @@ export function SubscriptionDetailsPage() {
           <span className="text-xs uppercase font-sans tracking-widest text-ink-500 font-semibold">
             {t("customer.manageSubscription")}
           </span>
-          <h1 className="text-3xl font-serif font-bold text-ink-900 mt-1">
+          <h1 className="text-3xl font-display font-bold text-ink-900 mt-1">
             {selectedPlan?.name || t("customer.mealPlanSubscription")}
           </h1>
         </div>
@@ -382,7 +382,7 @@ export function SubscriptionDetailsPage() {
                 </div>
                 <Button
                   onClick={() => setShowPaymentPanel(true)}
-                  className="w-full md:w-auto font-sans font-semibold uppercase tracking-wider text-xs px-6 py-3 shrink-0"
+                  className="w-full md:w-auto font-sans font-semibold uppercase tracking-wider text-xs min-h-[44px] h-auto px-6 py-2.5 shrink-0"
                 >
                   Submit Payment Details
                 </Button>
@@ -419,8 +419,8 @@ export function SubscriptionDetailsPage() {
               {subscription.status === "paused"
                 ? t("customer.subPausedDesc")
                 : t("customer.subPauseScheduledDesc", {
-                    date: subscription.pauseStartDate,
-                  })}
+                  date: subscription.pauseStartDate,
+                })}
               {subscription.pauseEndDate && (
                 <span>
                   {" "}
@@ -744,7 +744,7 @@ export function SubscriptionDetailsPage() {
                 <Button
                   onClick={() => navigate("/customer/orders")}
                   disabled={updating}
-                  className="w-full justify-start gap-2.5 font-sans font-semibold min-h-[44px] py-2.5 bg-ink-900 hover:bg-ink-800 text-white border-transparent"
+                  className="w-full justify-start gap-2.5 font-sans font-semibold min-h-[44px] py-2.5"
                 >
                   <PackageOpen size={16} /> View Order History
                 </Button>
@@ -818,7 +818,7 @@ export function SubscriptionDetailsPage() {
                     <Button
                       onClick={() => handleLifecycleAction("renew")}
                       disabled={updating}
-                      className="w-full justify-start gap-2.5 font-sans font-semibold py-2.5"
+                      className="w-full justify-start gap-2.5 font-sans font-semibold min-h-[44px] py-2.5"
                     >
                       <RotateCcw size={16} /> {t("customer.renewSubscription")}
                     </Button>

@@ -270,7 +270,7 @@ function InvoiceRow({
               variant="primary"
               size="xs"
               onClick={() => onPay(invoice)}
-              className="text-xs py-1 px-3 shadow-xs"
+              className="whitespace-nowrap shadow-xs"
             >
               {t("customer.payBill")}
             </PremiumButton>
@@ -453,10 +453,10 @@ export function PaymentHistoryPage() {
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-primary/15 gap-8 mb-6">
+        <div className="flex border-b border-primary/15 gap-4 sm:gap-8 mb-6 overflow-x-auto scrollbar-thin">
           <button
             onClick={() => setActiveTab("invoices")}
-            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${activeTab === "invoices"
+            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${activeTab === "invoices"
               ? "border-primary text-primary"
               : "border-transparent text-text-muted hover:text-stone-800"
               }`}
@@ -475,7 +475,7 @@ export function PaymentHistoryPage() {
           </button>
           <button
             onClick={() => setActiveTab("payments")}
-            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors ${activeTab === "payments"
+            className={`pb-3 font-sans text-sm font-semibold flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap shrink-0 ${activeTab === "payments"
               ? "border-primary text-primary"
               : "border-transparent text-text-muted hover:text-stone-800"
               }`}
@@ -609,7 +609,7 @@ export function PaymentHistoryPage() {
         {activeTab === "payments" && (
           <>
             {/* Summary stats */}
-            <div className="grid grid-cols-3 gap-6 mb-8">
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-6 mb-6 sm:mb-8">
               {[
                 { label: "Verified", count: verified, variant: "success" },
                 { label: "Pending", count: pending, variant: "warning" },
@@ -617,14 +617,14 @@ export function PaymentHistoryPage() {
               ].map(({ label, count, variant }) => (
                 <Card
                   key={label}
-                  className="p-6 text-center border-primary/20 shadow-sm bg-gradient-to-b from-primary/5 to-transparent"
+                  className="p-3 sm:p-6 text-center border-primary/20 shadow-sm bg-gradient-to-b from-primary/5 to-transparent"
                 >
-                  <div className="text-3xl font-bold font-data text-primary mb-2">
+                  <div className="text-xl sm:text-3xl font-bold font-data text-primary mb-2">
                     {count}
                   </div>
                   <Badge
                     variant={variant as any}
-                    className="mt-1 text-[10px] uppercase font-bold tracking-widest shadow-sm"
+                    className="mt-1 text-[10px] uppercase font-bold tracking-wider shadow-sm"
                   >
                     {label}
                   </Badge>
