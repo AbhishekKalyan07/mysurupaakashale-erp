@@ -8,7 +8,7 @@ export function DevLoginWidget() {
   const [loadingRole, setLoadingRole] = useState<string | null>(null);
 
   // Safely hide this in production and when connected to live DB
-  if (import.meta.env.VITE_USE_FIREBASE_EMULATORS !== "true") {
+  if (!import.meta.env.DEV || import.meta.env.VITE_USE_FIREBASE_EMULATORS !== "true") {
     return null;
   }
 

@@ -43,7 +43,6 @@
     "scripts/admin/**/*.ts",
     "vite.config.ts",
     "vitest.int.config.ts",
-    "vitest.int.setup.ts",
-    "functions/src/**/*.ts"
+    "vitest.int.setup.ts"
   ]
 }

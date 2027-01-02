@@ -1,12 +1,14 @@
-import { useRouteError, isRouteErrorResponse } from "react-router-dom";
+import { useEffect } from "react";
+import { useRouteError, isRouteErrorResponse, useNavigate } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
 import { PremiumCard as Card } from "../ui/PremiumCard";
 import { PremiumButton as Button } from "../ui/PremiumButton";
 import { logger } from "@/shared/utils/logger";
+import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 export function RouteErrorBoundary() {
   const error = useRouteError();
-  logger.error(error as Error, { boundary: "RouteErrorBoundary" });
+  const navigate = useNavigate();
 
   let title = "Something went wrong";
   let message = "An unexpected error occurred while loading this page.";
@@ -17,38 +19,46 @@ export function RouteErrorBoundary() {
       error.data?.message ||
       "The page you requested could not be found or loaded.";
   } else if (error instanceof Error) {
-    message = (error as Error).message;
+    message = import.meta.env.DEV
+      ? error.message
+      : extractErrorMessage(error);
+  }
 
-    // Automatically reload on chunk load errors (Vite dynamic import failures)
-    const isChunkLoadError =
-      message?.includes("Failed to fetch dynamically imported module") ||
-      message?.includes("Importing a module script failed");
+  useEffect(() => {
+    logger.error(error as Error, { boundary: "RouteErrorBoundary" });
 
-    if (isChunkLoadError) {
-      const reloadKey = "app-reloaded-from-chunk-error";
-      let hasReloaded = false;
-      try {
-        hasReloaded = sessionStorage.getItem(reloadKey) === "true";
-      } catch {
-        /* ignore */
-      }
+    if (error instanceof Error) {
+      const rawMessage = error.message || "";
+      const isChunkLoadError =
+        rawMessage.includes("Failed to fetch dynamically imported module") ||
+        rawMessage.includes("Importing a module script failed");
 
-      if (!hasReloaded) {
+      if (isChunkLoadError) {
+        const reloadKey = "app-reloaded-from-chunk-error";
+        let hasReloaded = false;
         try {
-          sessionStorage.setItem(reloadKey, "true");
+          hasReloaded = sessionStorage.getItem(reloadKey) === "true";
         } catch {
           /* ignore */
         }
-        window.location.reload();
-      } else {
-        try {
-          sessionStorage.removeItem(reloadKey);
-        } catch {
-          /* ignore */
+
+        if (!hasReloaded) {
+          try {
+            sessionStorage.setItem(reloadKey, "true");
+          } catch {
+            /* ignore */
+          }
+          window.location.reload();
+        } else {
+          try {
+            sessionStorage.removeItem(reloadKey);
+          } catch {
+            /* ignore */
+          }
         }
       }
     }
-  }
+  }, [error]);
 
   return (
     <div className="flex h-full w-full items-center justify-center p-6">
@@ -64,7 +74,7 @@ export function RouteErrorBoundary() {
           <Button variant="secondary" onClick={() => window.location.reload()}>
             Reload Page
           </Button>
-          <Button onClick={() => (window.location.href = "/")}>Go Home</Button>
+          <Button onClick={() => navigate("/", { replace: true })}>Go Home</Button>
         </div>
       </Card>
     </div>

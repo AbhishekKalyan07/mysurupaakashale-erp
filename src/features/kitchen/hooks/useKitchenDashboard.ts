@@ -91,7 +91,7 @@ export function useKitchenOrdersSummary(date: string) {
   return useQuery<Order[]>({
     queryKey,
     queryFn: () => orderRepository.getByDate(date, kitchenId),
-    staleTime: 0,
+    staleTime: Infinity,
     enabled: isReady,
   });
 }

@@ -52,7 +52,7 @@ export const queryKeys = {
     dailyMenuDetail: (id: string) =>
       ["kitchen", "dailyMenus", "detail", id] as const,
     mealTypeOrders: (date: string, mealType: string) =>
-      ["kitchen", "orders", date, mealType] as const,
+      ["kitchen", "orders", "byMealType", date, mealType] as const,
   },
   delivery: {
     base: ["delivery"] as const,

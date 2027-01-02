@@ -31,6 +31,22 @@ const inrDecimalsFormatter = new Intl.NumberFormat("en-IN", {
  * Formats a monetary value consistently as INR with 2 decimal places (e.g. ₹1,500.00).
  * Handles numbers, numeric strings, and gracefully returns "N/A" for missing/invalid amounts (never ₹NaN).
  */
+/**
+ * Converts an INR rupee value to integer paise to prevent IEEE-754 float drift.
+ */
+export function toPaise(rupees: number): number {
+  if (!Number.isFinite(rupees)) return 0;
+  return Math.round(rupees * 100);
+}
+
+/**
+ * Converts integer paise back to an exact 2-decimal INR rupee number.
+ */
+export function fromPaise(paise: number): number {
+  if (!Number.isFinite(paise)) return 0;
+  return Math.round(paise) / 100;
+}
+
 export function formatINR(amount: unknown): string {
   if (amount === undefined || amount === null || amount === "") return "N/A";
   const num = typeof amount === "number" ? amount : Number(amount);

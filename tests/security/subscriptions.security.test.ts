@@ -286,6 +286,19 @@ withEmulator('🔐 Subscriptions Security Rules', () => {
     }));
   });
 
+  it('ALLOW/DENY (SEC-17): Customer quantity updates enforce integer range 1..50', async () => {
+    const db = env.authenticatedContext(CUSTOMER_UID).firestore();
+    const subRef = doc(db, 'subscriptions', 'sub-active');
+
+    await assertSucceeds(updateDoc(subRef, { quantity: 50, updatedAt: new Date() }));
+    await assertSucceeds(updateDoc(subRef, { quantity: 1, updatedAt: new Date() }));
+
+    await assertFails(updateDoc(subRef, { quantity: 0, updatedAt: new Date() }));
+    await assertFails(updateDoc(subRef, { quantity: -1, updatedAt: new Date() }));
+    await assertFails(updateDoc(subRef, { quantity: 51, updatedAt: new Date() }));
+    await assertFails(updateDoc(subRef, { quantity: 1.5, updatedAt: new Date() }));
+  });
+
   it('DENY: Customer cannot create subscription with fractional quantity or quantity > 50', async () => {
     const db = env.authenticatedContext(CUSTOMER_UID).firestore();
     const baseSub = {

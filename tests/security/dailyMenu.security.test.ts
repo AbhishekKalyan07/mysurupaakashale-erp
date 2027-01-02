@@ -6,7 +6,7 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc } from '@firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where } from '@firebase/firestore';
 
 const PROJECT_ID = 'demo-dailymenu-sec';
 const withEmulator = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
@@ -161,6 +161,15 @@ withEmulator('🔐 Phase E1 — Daily Menu Security Rules', () => {
     const db = env.authenticatedContext(KITCHEN_UID).firestore();
     const snap = await assertSucceeds(getDoc(doc(db, 'dailyMenus', 'menu-draft-1')));
     expect(snap.exists()).toBe(true);
+  });
+
+  it('ALLOW/DENY (SEC-05): Kitchen staff can query dailyMenus filtered by their kitchenId, while unfiltered collection query is denied', async () => {
+    const db = env.authenticatedContext(KITCHEN_UID).firestore();
+    const filteredSnap = await assertSucceeds(
+      getDocs(query(collection(db, 'dailyMenus'), where('kitchenId', '==', KITCHEN_ID))),
+    );
+    expect(filteredSnap.docs.length).toBeGreaterThanOrEqual(2);
+    await assertFails(getDocs(collection(db, 'dailyMenus')));
   });
 
   it('ALLOW: Kitchen staff can create draft menu for their own kitchenId', async () => {

@@ -1,4 +1,5 @@
 import type { Subscription, Order, MealPlanPricing } from "@/shared/types";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 
 export function calculateAccruedBill(
   orders: Order[],
@@ -25,21 +26,26 @@ export function calculateAccruedBill(
   const standardOrders = subOrders.filter((o) => !o.isAddon);
   const addonOrders = subOrders.filter((o) => o.isAddon);
 
-  let addonTotal = 0;
+  let addonTotalPaise = 0;
   for (const ao of addonOrders) {
-    addonTotal += ao.price || 0;
+    addonTotalPaise += toPaise(ao.price || 0);
   }
 
   // Group standard orders by date, and prevent duplicate charging for the same meal/date
   const groupedOrders: Record<string, Set<string>> = {};
+  const dateMaxQuantity: Record<string, number> = {};
   for (const order of standardOrders) {
     if (!groupedOrders[order.date]) {
       groupedOrders[order.date] = new Set<string>();
     }
     groupedOrders[order.date].add(order.mealType);
+    const qty = typeof order.mealQuantity === "number" && order.mealQuantity > 0
+      ? order.mealQuantity
+      : (subscription.quantity || 1);
+    dateMaxQuantity[order.date] = Math.max(dateMaxQuantity[order.date] || 0, qty);
   }
 
-  let standardTotal = 0;
+  let standardTotalPaise = 0;
 
   for (const date in groupedOrders) {
     const mealTypes = Array.from(groupedOrders[date]);
@@ -76,8 +82,9 @@ export function calculateAccruedBill(
       );
     }
 
-    standardTotal += dailyCharge * (subscription.quantity || 1);
+    const effectiveQty = dateMaxQuantity[date] || subscription.quantity || 1;
+    standardTotalPaise += toPaise(dailyCharge) * effectiveQty;
   }
 
-  return standardTotal + addonTotal;
+  return fromPaise(standardTotalPaise + addonTotalPaise);
 }

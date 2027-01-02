@@ -21,6 +21,7 @@ import { auditRepository } from "../firestore/auditRepository";
 import type { InvoiceData } from "@/shared/utils/generateInvoicePdf";
 import { formatAllottedId } from "@/shared/utils/displayId";
 import { sendInvoiceEmail } from "@/shared/services/email/sendInvoiceEmail";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 
 class PaymentService {
   private readonly inFlightInvoiceSubmissions = new Set<string>();
@@ -500,11 +501,14 @@ class PaymentService {
           typeof invData.collectedAmount === "number"
             ? invData.collectedAmount
             : (invData.paidAmount || 0);
-        const newCollectedAmount = currentCollected + payment.amount;
-        const newPaidAmount = Math.min(invTotal, newCollectedAmount);
-        const isPaidInFull = newPaidAmount >= invTotal;
-        const confirmedRefunds = Math.max(0, (invData as any).confirmedRefunds || 0);
-        const remainingToRefund = Math.max(0, newCollectedAmount - invTotal - confirmedRefunds);
+        const invTotalPaise = toPaise(invTotal);
+        const newCollectedPaise = toPaise(currentCollected) + toPaise(payment.amount);
+        const newCollectedAmount = fromPaise(newCollectedPaise);
+        const newPaidPaise = Math.min(invTotalPaise, newCollectedPaise);
+        const newPaidAmount = fromPaise(newPaidPaise);
+        const isPaidInFull = newPaidPaise >= invTotalPaise;
+        const confirmedRefundsPaise = Math.max(0, toPaise((invData as any).confirmedRefunds || 0));
+        const remainingToRefund = fromPaise(Math.max(0, newCollectedPaise - invTotalPaise - confirmedRefundsPaise));
 
         t.update(matchingInvoiceRef, {
           status: isPaidInFull ? "paid" : invData.status,
@@ -539,10 +543,12 @@ class PaymentService {
           typeof invData.collectedAmount === "number"
             ? invData.collectedAmount
             : (typeof invData.paidAmount === "number" ? invData.paidAmount : invTotal);
-        const newCollectedAmount = currentCollected + payment.amount;
-        const newPaidAmount = Math.min(invTotal, newCollectedAmount);
-        const confirmedRefunds = Math.max(0, (invData as any).confirmedRefunds || 0);
-        const remainingToRefund = Math.max(0, newCollectedAmount - invTotal - confirmedRefunds);
+        const invTotalPaise = toPaise(invTotal);
+        const newCollectedPaise = toPaise(currentCollected) + toPaise(payment.amount);
+        const newCollectedAmount = fromPaise(newCollectedPaise);
+        const newPaidAmount = fromPaise(Math.min(invTotalPaise, newCollectedPaise));
+        const confirmedRefundsPaise = Math.max(0, toPaise((invData as any).confirmedRefunds || 0));
+        const remainingToRefund = fromPaise(Math.max(0, newCollectedPaise - invTotalPaise - confirmedRefundsPaise));
 
         t.update(matchingInvoiceRef, {
           paidAmount: newPaidAmount,
@@ -803,7 +809,7 @@ class PaymentService {
         verificationDate: serverTimestamp(),
         verifiedBy: adminUid,
         verificationNotes: notes ?? null,
-        screenshotUrl: null, // Remove the reference since we are deleting the file
+        // Preserve screenshotUrl on rejection for 90-day dispute/audit retention (pruned by monthly archive job)
         updatedAt:
           serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
       });
@@ -859,7 +865,7 @@ class PaymentService {
           await notifyPaymentReminder(
             payment.customerId,
             payment.amount,
-            dueDate.toLocaleDateString(),
+            dueDate.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }),
           );
         } catch (err) {
           console.warn(

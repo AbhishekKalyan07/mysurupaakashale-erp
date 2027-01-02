@@ -119,4 +119,73 @@ describe("calculatePayroll", () => {
     expect(result.leaveDeduction).toBe(0);
     expect(result.netSalary).toBe(30000);
   });
+
+  it("computes taxDeduction on post-leave taxable gross when taxPercentage > 0 and absences occur", () => {
+    const profile: EmployeeSalaryProfile = {
+      id: "123",
+      basicSalary: 30000,
+      overtimeRate: 150,
+      isActive: true,
+      updatedAt: Timestamp.now(),
+    };
+    const attendance: AttendanceRecord[] = Array.from({ length: 11 }, () =>
+      createAttendance("present", 8),
+    );
+    const taxedConfig: PayrollConfig = { ...config, taxPercentage: 10 };
+
+    const result = calculatePayroll(profile, attendance, taxedConfig);
+
+    expect(result.leaveDeduction).toBe(15000);
+    expect(result.grossSalary).toBe(30000);
+    expect(result.taxDeduction).toBe(1500);
+    expect(result.deductions).toBe(16500);
+    expect(result.netSalary).toBe(13500);
+  });
+
+  it("computes taxDeduction on (gross + overtimeBonus - leaveDeduction) when both overtime and absences exist", () => {
+    const profile: EmployeeSalaryProfile = {
+      id: "123",
+      basicSalary: 22000,
+      overtimeRate: 200,
+      isActive: true,
+      updatedAt: Timestamp.now(),
+    };
+    const attendance: AttendanceRecord[] = [
+      ...Array.from({ length: 10 }, () => createAttendance("present", 8)),
+      createAttendance("present", 13), // 5 hours overtime -> 1000 bonus
+    ];
+    const taxedConfig: PayrollConfig = { ...config, taxPercentage: 10 };
+
+    const result = calculatePayroll(profile, attendance, taxedConfig);
+
+    expect(result.leaveDeduction).toBe(11000);
+    expect(result.bonus).toBe(1000);
+    expect(result.grossSalary).toBe(23000);
+    // Taxable gross = 23000 - 11000 = 12000; 10% tax = 1200
+    expect(result.taxDeduction).toBe(1200);
+    expect(result.deductions).toBe(12200);
+    expect(result.netSalary).toBe(10800);
+  });
+
+  it("clamps taxable gross to 0 when leaveDeduction >= grossSalary (no negative tax)", () => {
+    const profile: EmployeeSalaryProfile = {
+      id: "123",
+      basicSalary: 30000,
+      overtimeRate: 150,
+      isActive: true,
+      updatedAt: Timestamp.now(),
+    };
+    const penalizedConfig: PayrollConfig = {
+      ...config,
+      taxPercentage: 10,
+      leaveDeductionMultiplier: 2,
+    };
+
+    const result = calculatePayroll(profile, [], penalizedConfig);
+
+    expect(result.grossSalary).toBe(30000);
+    expect(result.leaveDeduction).toBe(60000);
+    expect(result.taxDeduction).toBe(0);
+    expect(result.netSalary).toBe(0);
+  });
 });

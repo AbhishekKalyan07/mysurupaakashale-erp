@@ -257,7 +257,13 @@ export class OperationalSettingsService {
     const sessionId = this.currentSessionId;
     try {
       const firestore = await import("firebase/firestore");
-      if (typeof firestore.onSnapshot !== "function") return;
+      if (
+        this.unsubscribeRealtime ||
+        this.currentSessionId !== sessionId ||
+        typeof firestore.onSnapshot !== "function"
+      ) {
+        return;
+      }
       const docRef = doc(dbInst, "settings", "business");
       this.unsubscribeRealtime = firestore.onSnapshot(
         docRef,

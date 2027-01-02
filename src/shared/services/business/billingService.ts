@@ -19,9 +19,8 @@ import {
   type Subscription,
 } from "@/shared/types";
 import { pricingService } from "./pricingService";
-
-const toPaise = (inr: number): number => Math.round((inr || 0) * 100);
-const fromPaise = (paise: number): number => Math.round(paise) / 100;
+import { getTodayInTimezone } from "@/shared/lib/date";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 
 function computeNextPeriod(
   currentEnd: string,
@@ -546,28 +545,25 @@ class BillingService {
         ? ({ ...subscription, ...subSnap.data(), id: subSnap.id } as Subscription)
         : subscription;
 
-      const year = String(new Date().getFullYear());
+      const year = getTodayInTimezone("Asia/Kolkata").slice(0, 4);
       const counterRef = doc(db, "settings", "invoiceCounters");
       let hasCounterDoc = false;
       let nextCounterVal = 1;
-      try {
-        const counterSnap = await txn.get(counterRef);
-        if (counterSnap?.exists?.()) {
-          hasCounterDoc = true;
-          const rawVal = counterSnap.data()?.[year];
-          if (typeof rawVal === "number" && Number.isInteger(rawVal) && rawVal >= 0) {
-            nextCounterVal = rawVal + 1;
-          }
+      const counterSnap = await txn.get(counterRef);
+      if (counterSnap?.exists?.()) {
+        hasCounterDoc = true;
+        const rawVal = counterSnap.data()?.[year];
+        if (typeof rawVal === "number" && Number.isInteger(rawVal) && rawVal >= 0) {
+          nextCounterVal = rawVal + 1;
+        } else if (rawVal !== undefined) {
+          throw new Error(
+            `[BillingService] Invalid invoice counter value for year ${year}: ${String(rawVal)}`,
+          );
         }
-      } catch (counterErr) {
-        console.warn(
-          "[BillingService] Failed to read invoiceCounters inside transaction, using fallback invoice number:",
-          counterErr,
-        );
       }
-      const invoiceNumber = hasCounterDoc
-        ? `${prefix}-${year}-${String(nextCounterVal).padStart(5, "0")}`
-        : `${prefix}-${subscription.customerId.substring(0, 4).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
+      // Initialize or increment sequential counter atomically within the invoice transaction (no random GST fallback)
+      hasCounterDoc = true;
+      const invoiceNumber = `${prefix}-${year}-${String(nextCounterVal).padStart(5, "0")}`;
 
       // Verify unlinked payments transactionally so concurrent settlement stamps/excludes them atomically
       const unlinkedPayments = verifiedUsagePayments.filter(
@@ -797,7 +793,7 @@ class BillingService {
       });
 
       if (hasCounterDoc) {
-        txn.update(counterRef, { [year]: nextCounterVal });
+        txn.set(counterRef, { [year]: nextCounterVal }, { merge: true });
       }
 
       for (const pRef of paymentRefsToStamp) {
@@ -906,10 +902,12 @@ class BillingService {
     const eligibleInvoices = candidateInvoices.filter((inv) => {
       if (!inv || !inv.id) return false;
       if (inv.id.startsWith("inv_addon_")) return false;
+      // Scope full-collection reconciliation to open invoices unless a specific invoiceId/customerId was requested (SYS-05)
+      const includePaid = Boolean(options?.invoiceId || options?.customerId || options?.subscriptionId);
       if (
         inv.status !== "issued" &&
         inv.status !== "overdue" &&
-        inv.status !== "paid"
+        !(includePaid && inv.status === "paid")
       ) {
         return false;
       }

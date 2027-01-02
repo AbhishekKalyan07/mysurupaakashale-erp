@@ -1,5 +1,6 @@
 import type { EmployeeSalaryProfile, AttendanceRecord } from "@/shared/types";
 import { DEFAULT_PAYROLL_CONFIG } from "@/shared/types";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 
 export interface PayrollConfig {
   standardWorkingDays: number;
@@ -52,22 +53,26 @@ export function calculatePayroll(
     leaveDeduction = daysShort * dailyWage * leaveDeductionMultiplier;
   }
 
-  const gross = basic + overtimeBonus;
-  const taxDeduction = gross * (taxPercentage / 100);
-  const deductions = leaveDeduction + taxDeduction;
-  const net = Math.max(0, gross - deductions);
+  const cleanBasic = fromPaise(toPaise(basic));
+  const cleanOvertimeBonus = fromPaise(toPaise(overtimeBonus));
+  const cleanLeaveDeduction = fromPaise(toPaise(leaveDeduction));
+  const grossPaise = toPaise(cleanBasic) + toPaise(cleanOvertimeBonus);
+  const taxableGrossPaise = Math.max(0, grossPaise - toPaise(cleanLeaveDeduction));
+  const taxDeductionPaise = Math.round(taxableGrossPaise * (taxPercentage / 100));
+  const totalDeductionsPaise = toPaise(cleanLeaveDeduction) + taxDeductionPaise;
+  const netPaise = Math.max(0, grossPaise - totalDeductionsPaise);
 
   return {
-    basicSalary: basic,
+    basicSalary: cleanBasic,
     workingDays: totalWorkingDays,
     presentDays,
     overtimeHours,
     overtimeRate: otRate,
-    bonus: overtimeBonus,
-    deductions,
-    taxDeduction,
-    leaveDeduction,
-    grossSalary: gross,
-    netSalary: net,
+    bonus: cleanOvertimeBonus,
+    deductions: fromPaise(totalDeductionsPaise),
+    taxDeduction: fromPaise(taxDeductionPaise),
+    leaveDeduction: cleanLeaveDeduction,
+    grossSalary: fromPaise(grossPaise),
+    netSalary: fromPaise(netPaise),
   };
 }

@@ -10,19 +10,15 @@ import {
   registerRoute,
   setCatchHandler,
 } from "workbox-routing";
-import { StaleWhileRevalidate } from "workbox-strategies";
+import { CacheFirst } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 import { initializeApp } from "firebase/app";
 import { getMessaging, onBackgroundMessage } from "firebase/messaging/sw";
 
 declare let self: ServiceWorkerGlobalScope;
 
-// Immediately take control when a new version is installed
-self.addEventListener("install", () => {
-  self.skipWaiting();
-});
-
-// We still keep the message listener just in case vite-plugin-pwa tries to send it
+// Activate waiting service worker only when explicitly requested via SKIP_WAITING
+// so active admin/customer forms are never wiped mid-session.
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();
@@ -58,7 +54,7 @@ registerRoute(
       request.destination === "style" ||
       request.destination === "font" ||
       request.destination === "image"),
-  new StaleWhileRevalidate({
+  new CacheFirst({
     cacheName: "static-assets-runtime",
     plugins: [
       new ExpirationPlugin({
@@ -146,7 +142,7 @@ if (typeof indexedDB !== "undefined") {
       const messaging = getMessaging(app);
 
       onBackgroundMessage(messaging, (payload) => {
-        console.log("[SW] Received background message", payload);
+        if (import.meta.env.DEV) console.log("[SW] Received background message", payload);
 
         // If the payload contains a "notification" object, the Firebase Messaging SDK
         // automatically displays a notification. Do not display a duplicate.

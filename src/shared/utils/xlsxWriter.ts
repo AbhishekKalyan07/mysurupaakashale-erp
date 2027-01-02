@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { sanitizeSpreadsheetValue } from "./spreadsheet";
 
 export interface SimpleWorksheetColumn {
   header: string;
@@ -71,7 +72,7 @@ function serializeCell(ref: string, rawValue: CellValue): string {
   if (typeof rawValue === "boolean") {
     return `<c r="${ref}" t="b"><v>${rawValue ? 1 : 0}</v></c>`;
   }
-  const text = escapeXml(String(rawValue));
+  const text = escapeXml(sanitizeSpreadsheetValue(String(rawValue)));
   return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${text}</t></is></c>`;
 }
 
