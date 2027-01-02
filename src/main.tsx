@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { GlobalErrorBoundary } from "./shared/components/feedback/GlobalErrorBoundary";
@@ -202,8 +202,52 @@ function initServiceWorker() {
       });
     }
 
-    const updateSW = registerSW({
+    let updateSW: (reloadPage?: boolean) => Promise<void>;
+    updateSW = registerSW({
       immediate: true,
+      onNeedRefresh() {
+        import("react-hot-toast")
+          .then(({ default: toast }) => {
+            const triggerUpdate = async () => {
+              toast.dismiss("sw-update-available");
+              try {
+                if ("serviceWorker" in navigator) {
+                  const reg = await navigator.serviceWorker.getRegistration();
+                  reg?.waiting?.postMessage({ type: "SKIP_WAITING" });
+                }
+                await updateSW?.(true);
+              } catch {
+                window.location.reload();
+              }
+            };
+            toast(
+              (t) =>
+                createElement(
+                  "div",
+                  { className: "flex items-center gap-3 text-xs font-medium" },
+                  createElement("span", null, "A new version is ready."),
+                  createElement(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => {
+                        void triggerUpdate();
+                        toast.dismiss(t.id);
+                      },
+                      className:
+                        "rounded-md bg-primary px-2.5 py-1 text-white font-semibold hover:bg-secondary cursor-pointer whitespace-nowrap",
+                    },
+                    "Reload",
+                  ),
+                ),
+              {
+                id: "sw-update-available",
+                duration: Infinity,
+              },
+            );
+          })
+          .catch(() => {});
+      },
       onRegisteredSW(_swUrl, r) {
         if (r) {
           // 1. Check for updates every hour in the background

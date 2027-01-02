@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
 
@@ -76,6 +77,13 @@ jobs:
         env:
           FIRESTORE_EMULATOR_HOST: '127.0.0.1:8085'
 
+      - name: Notify on failure
+        if: failure()
+        uses: ./.github/actions/ops-alert
+        with:
+          workflow_name: 'Deploy Pre-Deploy Verification'
+          webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}
+
   deploy:
     name: Deploy to Production
     runs-on: ubuntu-24.04
@@ -83,6 +91,7 @@ jobs:
     environment: Production
     permissions:
       contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
 
@@ -177,3 +186,10 @@ jobs:
       - name: Clean up Firebase service account key
         if: always()
         run: rm -f "${{ runner.temp }}/serviceAccount.json"
+
+      - name: Notify on failure
+        if: failure()
+        uses: ./.github/actions/ops-alert
+        with:
+          workflow_name: 'Deploy to Production'
+          webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}

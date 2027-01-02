@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: daily-automation
@@ -44,4 +45,11 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           TARGET_DATE: ${{ inputs.target_date }}
         run: npx vite-node --config vite.config.ts scripts/automation/daily.ts
+
+      - name: Notify on failure
+        if: failure()
+        uses: ./.github/actions/ops-alert
+        with:
+          workflow_name: 'Daily Automation Tasks'
+          webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}
 
