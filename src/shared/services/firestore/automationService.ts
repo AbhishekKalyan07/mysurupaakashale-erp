@@ -509,10 +509,19 @@ export class AutomationService {
       "feedback",
       "notifications",
       "dailyProduction",
+      "dailyProductionStates",
       "dailyDeliveries",
+      "deliveries",
+      "dailyDeliveryStates",
+      "driverSessions",
+      "inventory",
+      "pricingConfigurations",
       "orderGenerationRuns",
       "analytics",
       "paymentLocks",
+      "idempotency",
+      "automationLocks",
+      "trialClaims",
     ];
 
     let totalDocs = 0;

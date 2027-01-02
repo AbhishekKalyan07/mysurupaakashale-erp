@@ -4,6 +4,28 @@ import { ensureAdminFirestoreForAutomation } from './auth';
 import { getApps } from 'firebase-admin/app';
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import * as fs from 'fs';
+import * as path from 'path';
+import { sha256Hex, type BackupManifest } from './backupCrypto';
+
+export function verifyBackupManifest(
+  backupJsonRaw: string,
+  manifest: BackupManifest,
+  expectedFilename: string,
+): void {
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.files)) {
+    throw new Error('❌ BLOCKED: Unsupported or malformed backup manifest schemaVersion.');
+  }
+  const entry = manifest.files.find((f) => f.filename === expectedFilename);
+  if (!entry) {
+    throw new Error(`❌ BLOCKED: Backup file "${expectedFilename}" not listed in manifest.`);
+  }
+  const actualHash = sha256Hex(backupJsonRaw);
+  if (actualHash !== entry.sha256) {
+    throw new Error(
+      `❌ BLOCKED: SHA-256 checksum mismatch for "${expectedFilename}" (expected ${entry.sha256}, got ${actualHash}).`,
+    );
+  }
+}
 
 export function assertSafeRestoreTarget(
   args: string[] = process.argv.slice(2),
@@ -210,7 +232,20 @@ export async function runRestore(argv: string[] = process.argv.slice(2)) {
       assertResolvedAdminProject(adminDb, targetProject);
     }
 
-    const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    const rawJson = fs.readFileSync(filePath, 'utf-8');
+    const manifestArg = argv.find((a) => a.startsWith('--manifest='));
+    const requireManifest = argv.includes('--require-manifest');
+    if (manifestArg || requireManifest) {
+      const manifestPath = manifestArg ? manifestArg.split('=')[1]?.trim() : '';
+      if (!manifestPath) {
+        throw new Error('❌ BLOCKED: --require-manifest requires --manifest=<path>.');
+      }
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+      verifyBackupManifest(rawJson, manifest, path.basename(filePath));
+      console.log(`Manifest SHA-256 verified for ${path.basename(filePath)}.`);
+    }
+
+    const data = JSON.parse(rawJson);
     console.log(`Loaded backup with ${Object.keys(data).length} collections.`);
 
     await restoreBackupData(adminDb, data);

@@ -1,46 +1,30 @@
 # Disaster Recovery Plan
 
-## Overview
+## Actual Targets (Matched to Deployed Automation)
+- **RTO**: 4 hours (manual decrypt + restore + verification)
+- **RPO**: **24 hours** (daily backup at `01:30 IST` via `.github/workflows/daily-backup.yml`)
+- **Retention**: 90 days in encrypted GitHub Actions artifacts (12+ months when `BACKUP_GCS_BUCKET` or `BACKUP_S3_BUCKET` off-site sync is configured).
 
-This document outlines the procedure to recover the Mysuru Paakashale ERP in case of data loss, corruption, or infrastructure failure.
+> Note: Firebase Auth exports store user metadata/UIDs/custom claims only (not password hashes). Restored users who were deleted from Auth would reset passwords via Firebase Auth email/phone reset flow.
 
-## Recovery Time Objective (RTO) and Recovery Point Objective (RPO)
-- **RTO**: 4 hours
-- **RPO**: 24 hours (depending on backup frequency)
-
-## Firestore Restore Procedure
-
-If data is corrupted or accidentally deleted, restore from the latest clean backup.
-
-1. **Identify the backup**:
-   List available backups in the backup bucket:
+## Firestore Restore Procedure (Verified with Manifest)
+1. Download the encrypted backup artifact (`daily-backup-<run_id>`) from GitHub Actions (or GCS/S3 off-site bucket).
+2. Decrypt both the Firestore JSON and manifest with `BACKUP_ENCRYPTION_KEY`:
    ```bash
-   gsutil ls gs://YOUR_PROJECT_ID-firestore-backups
+   BACKUP_ENCRYPTION_KEY="..." npx vite-node --config vite.config.ts scripts/automation/backupCrypto.ts decrypt-file backup/firestore_backup_<ts>.json.enc /tmp/restore.json
+   BACKUP_ENCRYPTION_KEY="..." npx vite-node --config vite.config.ts scripts/automation/backupCrypto.ts decrypt-file backup/manifest_<ts>.json.enc /tmp/manifest.json
    ```
-2. **Run the Restore Script**:
+3. **Always dry-test against the Firestore emulator first**:
    ```bash
-   ./scripts/restore-firestore.sh gs://YOUR_PROJECT_ID-firestore-backups/TIMESTAMP
+   FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 VITE_FIREBASE_PROJECT_ID=demo-test npx vite-node --script scripts/automation/restore.ts /tmp/restore.json --require-manifest --manifest=/tmp/manifest.json
    ```
-
-## Storage Restore Procedure
-
-1. **Restore using gsutil**:
+4. **Production restore** (requires explicit confirmation flags matching Admin SDK project ID):
    ```bash
-   gsutil -m rsync -r gs://YOUR_PROJECT_ID-storage-backups gs://YOUR_PROJECT_ID.appspot.com
+   npx vite-node --script scripts/automation/restore.ts /tmp/restore.json --require-manifest --manifest=/tmp/manifest.json --confirm-production --project=mysuru-paakashale-erp
    ```
+5. Securely delete `/tmp/restore.json` and `/tmp/manifest.json` after verification.
 
-## Rollback Procedure (Code / Deployment)
-
-If a new release causes critical issues:
-
-1. **Revert the GitHub Release**:
-   - Go to GitHub -> Releases
-   - Note the previous stable tag (e.g., v1.4.2)
-2. **Revert Hosting Deployment**:
-   - Go to Firebase Console -> Hosting -> Release History
-   - Click "Rollback" on the previous stable release.
-3. **Revert Security Rules**:
-   - Use `firebase deploy --only firestore:rules` or rollback via Firebase Console.
-4. **Communicate Incident**:
-   - Update stakeholders.
-   - Use Remote Config `maintenance_mode` if downtime is required.
+## Code / Rules Rollback Procedure
+1. Revert Hosting release in **Firebase Console → Hosting → Release History → Rollback**.
+2. Revert `firestore.rules` by checking out the previous known-good commit on `main` and running `Deploy to Production` (`deploy_target: rules`).
+3. Do **not** rely on Remote Config `maintenance_mode` — it is not currently wired in `src/`.
