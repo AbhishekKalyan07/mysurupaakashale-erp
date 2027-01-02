@@ -35,9 +35,10 @@ withFirestoreEmulator('Payroll & Salary Advance Transactions', () => {
     const payrollId = 'payroll-123';
     const advanceId = 'advance-123';
 
-    // 1. Seed data as Admin
-    await assertSucceeds(
-      setDoc(doc(adminContext, 'payroll', payrollId), {
+    // 1. Seed pre-approved payroll fixture (SEC-02 requires initial create status == 'draft')
+    // and pending salary advance as Admin.
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'payroll', payrollId), {
         id: payrollId,
         staffId,
         staffName: 'Test Staff',
@@ -53,8 +54,8 @@ withFirestoreEmulator('Payroll & Salary Advance Transactions', () => {
         netSalary: 30000,
         status: 'approved',
         paymentDate: null,
-      })
-    );
+      });
+    });
 
     await assertSucceeds(
       setDoc(doc(adminContext, 'salaryAdvances', advanceId), {

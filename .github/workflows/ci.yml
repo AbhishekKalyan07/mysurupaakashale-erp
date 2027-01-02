@@ -19,7 +19,6 @@ concurrency:
 env:
   JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m -XX:MaxMetaspaceSize=128m"
   NODE_OPTIONS: "--max-old-space-size=4096"
-  PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
 
 jobs:
   # ─── Stage 1: Code Quality ────────────────────────────────────────────────
@@ -269,7 +268,7 @@ jobs:
   build:
     name: Production Build
     runs-on: ubuntu-24.04
-    needs: [e2e-tests, lighthouse-ci, integration-tests]
+    needs: [e2e-tests, lighthouse-ci, integration-tests, secret-scan, dependency-audit]
     steps:
       - uses: actions/checkout@v4
       - name: Setup Node.js

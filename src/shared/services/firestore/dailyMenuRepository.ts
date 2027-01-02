@@ -36,7 +36,15 @@ class DailyMenuRepository extends BaseRepository<DailyMenu> {
    * Get all menus (paginated/limited if needed, but for now just ordered by date)
    * Useful for the Kitchen/Admin menu list view
    */
-  async getRecentMenus(): Promise<DailyMenu[]> {
+  async getRecentMenus(kitchenId?: string | null): Promise<DailyMenu[]> {
+    if (kitchenId) {
+      return this.list(
+        where("kitchenId", "==", kitchenId),
+        orderBy("date", "desc"),
+        orderBy("createdAt", "desc"),
+        limit(50),
+      );
+    }
     return this.list(
       orderBy("date", "desc"),
       orderBy("createdAt", "desc"),

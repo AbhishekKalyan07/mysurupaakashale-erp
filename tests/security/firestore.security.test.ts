@@ -153,7 +153,7 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
           date: '2025-01-15', status: 'published', title: 'Published menu',
         }),
         setDoc(doc(db, 'dailyMenus', 'menu-draft'), {
-          date: '2025-01-16', status: 'draft', title: 'Internal draft menu',
+          date: '2025-01-16', status: 'draft', title: 'Internal draft menu', kitchenId: 'kitchen-1',
         }),
       ]);
     });
@@ -995,7 +995,7 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
       paymentMethod: 'UPI',
       referenceNumber: '123',
       paymentDate: '2025-01-01',
-      screenshotUrl: 'https://example.com/proof.png',
+      screenshotUrl: 'data:image/png;base64,iVBORw0KGgo=',
       billingMonth: '2025-01',
       status: 'pending',
       verificationDate: null,
@@ -1096,7 +1096,7 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
       }));
     });
 
-    it('DENY: Payment screenshotUrl must be null, https://, or data:image/', async () => {
+    it('DENY: Payment screenshotUrl must be null or data:image/(jpeg|jpg|png|webp);base64,...', async () => {
       const db = env.authenticatedContext(CUSTOMER_A_UID).firestore();
       await assertFails(setDoc(doc(db, 'payments', 'pay-bad-url-js'), {
         ...validPayment,
@@ -1106,9 +1106,17 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
         ...validPayment,
         screenshotUrl: 'http://insecure.example.com/p.png'
       }));
+      await assertFails(setDoc(doc(db, 'payments', 'pay-bad-url-https'), {
+        ...validPayment,
+        screenshotUrl: 'https://example.com/proof.png'
+      }));
       await assertSucceeds(setDoc(doc(db, 'payments', 'pay-good-data-url'), {
         ...validPayment,
         screenshotUrl: 'data:image/png;base64,iVBORw0KGgo='
+      }));
+      await assertSucceeds(setDoc(doc(db, 'payments', 'pay-good-null-url'), {
+        ...validPayment,
+        screenshotUrl: null
       }));
     });
   });

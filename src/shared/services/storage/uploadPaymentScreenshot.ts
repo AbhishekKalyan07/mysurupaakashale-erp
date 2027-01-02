@@ -8,11 +8,16 @@ import { auth } from "@/shared/lib/firebase";
  * keeping the application 100% compatible with the Firebase Spark plan.
  */
 const MAX_SCREENSHOT_CHARS = 150000;
+const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp"]);
+const ALLOWED_DATA_URL_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 export async function uploadPaymentScreenshot(file: File): Promise<string> {
   const user = auth.currentUser;
   if (!user) {
     throw new Error("Must be signed in to upload a payment screenshot.");
+  }
+  if (file.type && !ALLOWED_MIME_TYPES.has(file.type.toLowerCase())) {
+    throw new Error("Unsupported file type. Please upload a JPEG, PNG, or WebP image.");
   }
 
   return new Promise((resolve, reject) => {
@@ -22,7 +27,8 @@ export async function uploadPaymentScreenshot(file: File): Promise<string> {
         .arrayBuffer()
         .then((buf) => {
           const base64 = Buffer.from(buf).toString("base64");
-          const res = `data:${file.type || "image/jpeg"};base64,${base64}`;
+          const safeMime = file.type && ALLOWED_MIME_TYPES.has(file.type.toLowerCase()) ? file.type.toLowerCase() : "image/jpeg";
+          const res = `data:${safeMime};base64,${base64}`;
           if (res.length > MAX_SCREENSHOT_CHARS) {
             reject(
               new Error(
@@ -64,6 +70,10 @@ export async function uploadPaymentScreenshot(file: File): Promise<string> {
 
         const ctx = canvas.getContext("2d");
         if (!ctx) {
+          if (!ALLOWED_DATA_URL_RE.test(dataUrl)) {
+            reject(new Error("Unsupported image format. Please upload a JPEG, PNG, or WebP photo."));
+            return;
+          }
           if (dataUrl.length > MAX_SCREENSHOT_CHARS) {
             reject(
               new Error(

@@ -476,7 +476,8 @@ export class AutomationService {
   async exportDatabaseBackup(): Promise<DatabaseBackupResult> {
     console.log("Starting database backup...");
     const now = new Date();
-    const timestamp = `${getTodayInTimezone("Asia/Kolkata", now)}_${now.getHours()}-${now.getMinutes()}-${now.getSeconds()}`;
+    const istTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now).replace(/:/g, "-");
+    const timestamp = `${getTodayInTimezone("Asia/Kolkata", now)}_${istTime}`;
     const backupData: Record<string, any[]> = {};
     const counts: Record<string, number> = {};
 
@@ -492,12 +493,26 @@ export class AutomationService {
       "payments",
       "invoices",
       "payroll",
+      "payrollConfig",
+      "salaryProfiles",
       "salaryAdvances",
+      "attendance",
+      "leaves",
       "auditLogs",
       "holidays",
       "addons",
       "userPhones",
+      "userCounters",
       "settings",
+      "failureQueue",
+      "unskipRequests",
+      "feedback",
+      "notifications",
+      "dailyProduction",
+      "dailyDeliveries",
+      "orderGenerationRuns",
+      "analytics",
+      "paymentLocks",
     ];
 
     let totalDocs = 0;
@@ -853,21 +868,10 @@ export class AutomationService {
       "auditLogs",
       createConverter<any>(),
     );
-    const oldAuditLogs = await auditRepo.list(
-      where("timestamp", "<", fbCutoffTimestamp),
-    );
-    let deletedAudit = 0;
-    try {
-      for (const log of oldAuditLogs) {
-        await auditRepo.delete(log.id);
-        deletedAudit++;
-      }
-    } catch (err) {
-      console.warn(
-        `[automationService] Audit logs are immutable in Firestore rules (skipped deletion):`,
-        err,
-      );
-    }
+    // Audit logs are immutable per firestore.rules (allow delete: if false); skip futile read/delete scans.
+    const deletedAudit = 0;
+    void auditRepo;
+    void fbCutoffTimestamp;
 
     console.log(
       `Log cleanup complete. Deleted ${deletedRuns} runs, ${deletedAnalytics} analytics, ${deletedAudit} audit logs.`,

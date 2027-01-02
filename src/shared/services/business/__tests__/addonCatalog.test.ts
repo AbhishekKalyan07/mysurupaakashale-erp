@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Order, Subscription, Invoice } from "@/shared/types";
 import { addonRepository, INITIAL_ADDONS } from "@/shared/services/firestore/addonRepository";
 import { pricingService } from "@/shared/services/business/pricingService";
+import { getTodayInTimezone } from "@/shared/lib/date";
 
 // In-memory Firestore simulation state
 const inMemoryOrders: Map<string, Order> = new Map();
@@ -209,7 +210,10 @@ describe("Phase E4 — Authoritative Add-on Catalog & Order Pricing Suite", () =
     planTier: "regular",
     status: "active",
     startDate: "2026-01-01",
-    endDate: "2026-12-31",
+    endDate: getTodayInTimezone(
+      "Asia/Kolkata",
+      new Date(Date.now() + 30 * 86_400_000),
+    ),
     quantity: 1,
     mealPreferences: [
       { mealType: "breakfast", selectedOptionId: null },

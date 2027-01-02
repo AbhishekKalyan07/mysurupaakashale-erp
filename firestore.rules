@@ -343,7 +343,7 @@ service cloud.firestore {
     match /dailyMenus/{menuId} {
       // Published menus are public marketing content. Draft and archived
       // menus contain internal planning information and are staff-only.
-      allow read: if resource.data.status == 'published' || isAdmin() || isKitchen();
+      allow read: if resource.data.status == 'published' || isAdmin() || isAuthorizedKitchen(resource.data.kitchenId);
 
       // Admin has full write access.
       // Kitchen can create and edit draft menus directly.
@@ -758,9 +758,15 @@ service cloud.firestore {
                        (parentSubscription().customerId == request.auth.uid || isAdmin() || isKitchen());
         // Skip creation: before cutoff → ALLOW; after cutoff → DENY.
         // request.time is server-authoritative — the client cannot spoof it.
+        function isValidSkipMealTypes() {
+          let mt = request.resource.data.get('mealTypes', []);
+          return mt is list && mt.size() > 0 && mt.hasOnly(['breakfast', 'lunch', 'dinner']);
+        }
         allow create: if isAdmin() || (isCustomer() && parentSubscription().customerId == request.auth.uid &&
+                         isValidSkipMealTypes() &&
                          checkMealsCutoff(date, request.resource.data.get('mealTypes', [])));
         allow update: if isAdmin() || (isCustomer() && parentSubscription().customerId == request.auth.uid &&
+                         isValidSkipMealTypes() &&
                          checkMealsCutoff(date, resource.data.get('mealTypes', []).removeAll(request.resource.data.get('mealTypes', [])).concat(request.resource.data.get('mealTypes', []).removeAll(resource.data.get('mealTypes', [])))));
         allow delete: if isAdmin() || (isCustomer() && parentSubscription().customerId == request.auth.uid &&
                          checkMealsCutoff(date, resource.data.get('mealTypes', [])));
@@ -1113,6 +1119,15 @@ service cloud.firestore {
                        ('invoiceId' in request.resource.data) &&
                        request.resource.data.invoiceId is string &&
                        isValidCustomerAddonInvoiceMutation(request.resource.data) &&
+                       request.resource.data.get('deliveryPartnerId', null) == null &&
+                       request.resource.data.get('paymentId', null) == null &&
+                       (!('deliveryAddressId' in request.resource.data) ||
+                        request.resource.data.deliveryAddressId == null ||
+                        exists(/databases/$(database)/documents/users/$(request.auth.uid)/addresses/$(request.resource.data.deliveryAddressId))) &&
+                       (!('zoneId' in request.resource.data) ||
+                        request.resource.data.zoneId == null ||
+                        (exists(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)) &&
+                         get(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)).data.kitchenId == request.resource.data.kitchenId)) &&
                        request.resource.data.keys().hasOnly([
                          'id', 'source', 'customerId', 'subscriptionId', 'planTier',
                          'mealType', 'date', 'mealName', 'itemsLabel', 'mealQuantity',
@@ -1128,22 +1143,37 @@ service cloud.firestore {
       allow delete: if false;
 
       match /workflowHistory/{historyId} {
+        function parentOrderData() {
+          let orderPath = /databases/$(database)/documents/orders/$(orderId);
+          return exists(orderPath)
+            ? get(orderPath).data
+            : (existsAfter(orderPath) ? getAfter(orderPath).data : null);
+        }
         function canCreateWorkflowHistory() {
           let actor = callerDoc();
           let active = actor != null && actor.get('isActive', true) == true;
           let role = active ? actor.get('role', null) : null;
+          let parent = parentOrderData();
           return isSignedIn() &&
+                 parent != null &&
                  request.resource.data.changedBy == request.auth.uid &&
-                 (role in ['admin', 'kitchen', 'delivery_partner'] ||
-                  (role == 'customer' &&
-                   ((exists(/databases/$(database)/documents/orders/$(orderId)) && get(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid) ||
-                    (existsAfter(/databases/$(database)/documents/orders/$(orderId)) && getAfter(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid))));
+                 (role == 'admin' ||
+                  (role == 'kitchen' && isAuthorizedKitchen(parent.get('kitchenId', null))) ||
+                  (role == 'delivery_partner' && parent.get('deliveryPartnerId', null) == request.auth.uid) ||
+                  (role == 'customer' && parent.get('customerId', null) == request.auth.uid));
+        }
+        function canReadWorkflowHistory() {
+          let orderPath = /databases/$(database)/documents/orders/$(orderId);
+          let parent = exists(orderPath) ? get(orderPath).data : null;
+          return isSignedIn() &&
+                 (isAdmin() || isAccounts() ||
+                  (parent != null &&
+                   (parent.get('customerId', null) == request.auth.uid ||
+                    parent.get('deliveryPartnerId', null) == request.auth.uid ||
+                    isAuthorizedKitchen(parent.get('kitchenId', null)))));
         }
 
-        allow read: if isSignedIn() &&
-                       (get(/databases/$(database)/documents/orders/$(orderId)).data.customerId == request.auth.uid ||
-                        get(/databases/$(database)/documents/orders/$(orderId)).data.deliveryPartnerId == request.auth.uid ||
-                        isAdmin() || isAccounts() || isKitchen());
+        allow read: if canReadWorkflowHistory();
         allow create: if canCreateWorkflowHistory();
         allow update, delete: if false; // append-only history
       }
@@ -1290,7 +1320,7 @@ service cloud.firestore {
                         request.resource.data.screenshotUrl == null ||
                         (request.resource.data.screenshotUrl is string &&
                          request.resource.data.screenshotUrl.size() <= 150000 &&
-                         request.resource.data.screenshotUrl.matches('^(https://|data:image/).*'))) &&
+                         request.resource.data.screenshotUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))) &&
                        (!('customerDisplayId' in request.resource.data) ||
                         request.resource.data.customerDisplayId == null ||
                         (request.resource.data.customerDisplayId is string &&
@@ -1687,24 +1717,30 @@ service cloud.firestore {
       // Prevents one staff member from creating records for another.
       allow create: if isAdmin() || isAccounts() ||
                        ((isKitchen() || isDeliveryPartner()) && request.resource.data.staffId == request.auth.uid);
-      allow update: if isAdmin() || isAccounts() ||
+      allow update: if isAdmin() ||
+                       (isAccounts() && resource.data.staffId != request.auth.uid) ||
                        ((isKitchen() || isDeliveryPartner()) && resource.data.staffId == request.auth.uid &&
                         onlyChangedFields(['checkOutTime', 'updatedAt', 'notes', 'totalWorkingHours']) &&
+                        (!('totalWorkingHours' in request.resource.data) ||
+                         (request.resource.data.totalWorkingHours is number &&
+                          request.resource.data.totalWorkingHours >= 0 &&
+                          request.resource.data.totalWorkingHours <= 24)) &&
                         unchanged('status') && unchanged('checkInTime') && unchanged('date'));
-      allow delete: if isAdmin() || isAccounts();
+      allow delete: if isAdmin() || (isAccounts() && resource.data.staffId != request.auth.uid);
     }
     match /leaves/{leaveId} {
       allow read: if isSignedIn() && (resource.data.staffId == request.auth.uid || isAdmin() || isAccounts());
       // Staff may only submit pending leave requests for themselves.
-      allow create: if isAdmin() || isAccounts() ||
-                       ((isKitchen() || isDeliveryPartner()) &&
+      allow create: if isAdmin() ||
+                       (isAccounts() && request.resource.data.staffId != request.auth.uid) ||
+                       ((isKitchen() || isDeliveryPartner() || isAccounts()) &&
                         request.resource.data.staffId == request.auth.uid &&
                         request.resource.data.status == 'pending' &&
                         request.resource.data.get('approvedBy', null) == null &&
                         request.resource.data.keys().hasOnly(['id', 'staffId', 'staffName', 'startDate', 'endDate', 'type', 'reason', 'status', 'approvedBy', 'createdAt', 'updatedAt']));
-      // Admin/Accounts ONLY for leave updates. Staff cannot edit submitted leaves.
-      allow update: if isAdmin() || isAccounts();
-      allow delete: if isAdmin() || isAccounts();
+      // Admin or non-self Accounts ONLY for leave updates (maker-checker).
+      allow update: if isAdmin() || (isAccounts() && resource.data.staffId != request.auth.uid);
+      allow delete: if isAdmin() || (isAccounts() && resource.data.staffId != request.auth.uid);
     }
     match /payroll/{payrollId} {
       function isValidPayroll() {
@@ -1723,13 +1759,16 @@ service cloud.firestore {
                (from == to);
       }
       allow read: if isSignedIn() && (resource.data.staffId == request.auth.uid || isAdmin() || isAccounts());
-      allow create: if (isAdmin() || isAccounts()) && isValidPayroll();
-      allow update: if (isAdmin() || isAccounts()) && isValidPayroll() && isValidPayrollTransition();
+      allow create: if (isAdmin() || (isAccounts() && request.resource.data.staffId != request.auth.uid)) &&
+                       request.resource.data.get('status', 'draft') == 'draft' &&
+                       isValidPayroll();
+      allow update: if (isAdmin() || (isAccounts() && resource.data.staffId != request.auth.uid)) &&
+                       isValidPayroll() && isValidPayrollTransition();
       allow delete: if false;
     }
     match /salaryProfiles/{profileId} {
       allow read: if isSignedIn() && (profileId == request.auth.uid || isAdmin() || isAccounts());
-      allow write: if isAdmin() || isAccounts();
+      allow write: if isAdmin() || (isAccounts() && profileId != request.auth.uid);
     }
     match /salaryAdvances/{advanceId} {
       function isValidAdvance() {
@@ -1738,9 +1777,15 @@ service cloud.firestore {
                request.resource.data.get('amount', 0) <= 1000000;
       }
       allow read: if isSignedIn() && (resource.data.staffId == request.auth.uid || isAdmin() || isAccounts());
-      allow create: if (isAdmin() || isAccounts()) && isValidAdvance();
-      allow update: if (isAdmin() || isAccounts()) && resource.data.status == 'pending' && isValidAdvance();
+      allow create: if (isAdmin() || (isAccounts() && request.resource.data.staffId != request.auth.uid)) &&
+                       request.resource.data.get('status', 'pending') == 'pending' &&
+                       isValidAdvance();
+      allow update: if (isAdmin() || (isAccounts() && resource.data.staffId != request.auth.uid)) &&
+                       resource.data.status == 'pending' && isValidAdvance();
       allow delete: if false;
+    }
+    match /automationLocks/{lockId} {
+      allow read, write: if isAdmin();
     }
 
 

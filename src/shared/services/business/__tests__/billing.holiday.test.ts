@@ -34,7 +34,10 @@ vi.mock("firebase/firestore", async (importOriginal) => {
       };
       await fn(txn);
     }),
-    doc: vi.fn(() => ({ id: "mock-ref" })),
+    doc: vi.fn((_db: any, ...segments: string[]) => ({
+      id: segments[segments.length - 1] ?? "mock-ref",
+      path: segments.join("/"),
+    })),
     getDoc: vi.fn().mockResolvedValue({ exists: () => false }),
     serverTimestamp: vi.fn(() => ({ _isServerTimestamp: true })),
     Timestamp: actual.Timestamp,
@@ -81,6 +84,20 @@ const MOCK_SUBSCRIPTION = {
     breakfast_lunch_dinner: 159,
   },
 };
+
+function assertInvoiceAndCounterWrites() {
+  expect(mockSet).toHaveBeenCalledTimes(2);
+  const invoiceCall = mockSet.mock.calls.find(([ref]) =>
+    String(ref?.path ?? "").startsWith("invoices/"),
+  );
+  const counterCall = mockSet.mock.calls.find(
+    ([ref]) => ref?.path === "settings/invoiceCounters",
+  );
+  expect(invoiceCall).toBeDefined();
+  expect(counterCall).toBeDefined();
+  expect(counterCall?.[2]).toEqual({ merge: true });
+  return invoiceCall![1];
+}
 
 describe("billing — holiday cancellation", () => {
   beforeEach(() => {
@@ -131,8 +148,7 @@ describe("billing — holiday cancellation", () => {
     );
 
     // Invoice should be set with totalAmount = 65 + 65 = 130 (not 195)
-    expect(mockSet).toHaveBeenCalledOnce();
-    const invoiceData = mockSet.mock.calls[0][1];
+    const invoiceData = assertInvoiceAndCounterWrites();
     expect(invoiceData.subtotal).toBe(130);
     expect(invoiceData.lineItems[0].amount).toBe(130);
   });
@@ -158,8 +174,7 @@ describe("billing — holiday cancellation", () => {
       "2026-09-30",
     );
 
-    expect(mockSet).toHaveBeenCalledOnce();
-    const invoiceData = mockSet.mock.calls[0][1];
+    const invoiceData = assertInvoiceAndCounterWrites();
     expect(invoiceData.subtotal).toBe(0);
     expect(invoiceData.totalAmount).toBe(0);
     expect(invoiceData.status).toBe("paid"); // balanceDue <= 0
@@ -204,8 +219,7 @@ describe("billing — holiday cancellation", () => {
       "2026-09-30",
     );
 
-    expect(mockSet).toHaveBeenCalledOnce();
-    const invoiceData = mockSet.mock.calls[0][1];
+    const invoiceData = assertInvoiceAndCounterWrites();
     // Usage: 65 (1 delivered order)
     expect(invoiceData.subtotal).toBe(65);
     // Canonical totalAmount is full payable amount after credits (65)

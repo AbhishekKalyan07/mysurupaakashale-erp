@@ -12,6 +12,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import { auditRepository } from "./auditRepository";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 
 export class LedgerRepository {
   /**
@@ -79,6 +80,7 @@ export class LedgerRepository {
     actorName?: string;
     type?: "manual_adjustment" | "refund";
     referenceId?: string;
+    idempotencyKey?: string;
   }): Promise<{ entryId: string; balanceAfter: number }> {
     const {
       customerId,
@@ -89,6 +91,7 @@ export class LedgerRepository {
       actorName = "Admin",
       type = "manual_adjustment",
       referenceId = null,
+      idempotencyKey,
     } = params;
 
     if (actorRole !== "admin") {
@@ -105,10 +108,24 @@ export class LedgerRepository {
       throw new Error("Adjustment reason is mandatory");
     }
 
-    const entryId = `adj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const safeKey = idempotencyKey?.trim();
+    const entryId = safeKey
+      ? `adj_${safeKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+      : `adj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     let resultingBalance = 0;
+    let wasReplay = false;
 
     await runTransaction(db, async (txn) => {
+      const ledgerRef = doc(db, `users/${customerId}/ledger`, entryId);
+      if (safeKey) {
+        const existingEntry = await txn.get(ledgerRef);
+        if (existingEntry.exists()) {
+          resultingBalance = existingEntry.data()?.balanceAfter ?? 0;
+          wasReplay = true;
+          return; // Idempotent retry
+        }
+      }
+
       const userRef = doc(db, "users", customerId);
       const userSnap = await txn.get(userRef);
       if (!userSnap.exists()) {
@@ -120,8 +137,9 @@ export class LedgerRepository {
           ? userSnap.data().creditBalance
           : 0;
 
-      resultingBalance = currentBalance + amount;
-      if (resultingBalance < 0) {
+      const resultingPaise = toPaise(currentBalance) + toPaise(amount);
+      resultingBalance = fromPaise(resultingPaise);
+      if (resultingPaise < 0) {
         throw new Error(
           `Cannot deduct ₹${Math.abs(amount).toLocaleString()} from credit balance of ₹${currentBalance.toLocaleString()}. Resulting balance cannot be negative.`,
         );
@@ -134,7 +152,6 @@ export class LedgerRepository {
       });
 
       // Write immutable ledger entry
-      const ledgerRef = doc(db, `users/${customerId}/ledger`, entryId);
       txn.set(ledgerRef, {
         id: entryId,
         customerId,
@@ -150,6 +167,8 @@ export class LedgerRepository {
         createdAt: serverTimestamp(),
       });
     });
+
+    if (wasReplay) return { entryId, balanceAfter: resultingBalance };
 
     // Audit trail
     try {

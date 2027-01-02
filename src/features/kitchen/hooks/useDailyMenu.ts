@@ -11,9 +11,16 @@ import toast from "react-hot-toast";
 import { extractErrorMessage } from "@/shared/utils/errorHandler";
 
 export function useDailyMenus() {
+  const { role, profile } = useAuth();
+  const kitchenId =
+    role === "admin"
+      ? null
+      : ((profile as { kitchenId?: string } | null)?.kitchenId ?? null);
+
   return useQuery({
-    queryKey: queryKeys.kitchen.dailyMenuList,
-    queryFn: () => dailyMenuRepository.getRecentMenus(),
+    queryKey: [...queryKeys.kitchen.dailyMenuList, kitchenId ?? "all"],
+    queryFn: () => dailyMenuRepository.getRecentMenus(kitchenId),
+    enabled: role === "admin" || !!kitchenId,
   });
 }
 

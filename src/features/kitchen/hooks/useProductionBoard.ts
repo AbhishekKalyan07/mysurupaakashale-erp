@@ -76,7 +76,7 @@ export function useProductionBoard() {
     queryKey,
     // Pass kitchenId so the initial fetch scope matches the onSnapshot listener.
     queryFn: () => orderRepository.getByDate(date, kitchenId),
-    staleTime: 0,
+    staleTime: Infinity,
     enabled: isReady,
   });
 

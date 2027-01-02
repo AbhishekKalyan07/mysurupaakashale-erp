@@ -1,5 +1,7 @@
 import { db } from "@/shared/lib/firebase";
 import { sanitizeSpreadsheetValue } from "@/shared/utils/spreadsheet";
+import { getTodayInTimezone } from "@/shared/lib/date";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 import type { Invoice, ManualPayment, Order } from "@/shared/types";
 import {
   getInvoicePaidAmount,
@@ -15,7 +17,6 @@ import {
   orderBy,
   Timestamp,
   doc,
-  setDoc,
   serverTimestamp,
   runTransaction,
 } from "firebase/firestore";
@@ -208,7 +209,7 @@ export class AccountsRepository {
     invoices.forEach((inv) => {
       const dateStr =
         inv.createdAt && (inv.createdAt as any).seconds
-          ? new Date((inv.createdAt as any).seconds * 1000).toISOString().split("T")[0]
+          ? getTodayInTimezone("Asia/Kolkata", new Date((inv.createdAt as any).seconds * 1000))
           : "";
 
       const escapeCsv = (val: any) => {
@@ -351,17 +352,19 @@ export class AccountsRepository {
     adminUid: string;
     adminName?: string;
     actorRole?: string;
+    idempotencyKey?: string;
   }): Promise<string> {
     const {
       invoiceId,
       amount,
       paymentMethod,
       referenceNumber = null,
-      paymentDate = new Date().toISOString().split("T")[0],
+      paymentDate = getTodayInTimezone("Asia/Kolkata"),
       notes = null,
       adminUid,
       adminName = "Admin",
       actorRole = "admin",
+      idempotencyKey,
     } = params;
 
     if (!invoiceId) throw new Error("Invoice ID is required");
@@ -371,15 +374,25 @@ export class AccountsRepository {
 
     const { runTransaction } = await import("firebase/firestore");
     const invoiceRef = doc(db, "invoices", invoiceId);
-    const paymentId = crypto.randomUUID();
+    const paymentId = idempotencyKey?.trim()
+      ? `off_${idempotencyKey.trim().replace(/[^a-zA-Z0-9_-]/g, "_")}`
+      : crypto.randomUUID();
     const paymentRef = doc(db, "payments", paymentId);
 
     let customerId = "";
     let finalPaidAmount = 0;
     let finalCollectedAmount = 0;
     let finalRemainingToRefund = 0;
+    let wasReplay = false;
 
     await runTransaction(db, async (txn) => {
+      if (idempotencyKey?.trim()) {
+        const existingPaySnap = await txn.get(paymentRef);
+        if (existingPaySnap.exists()) {
+          wasReplay = true;
+          return; // Idempotent retry
+        }
+      }
       const invSnap = await txn.get(invoiceRef);
       if (!invSnap.exists()) throw new Error("Invoice not found");
       const invoice = invSnap.data() as Invoice;
@@ -396,10 +409,13 @@ export class AccountsRepository {
       const currentCollected = typeof (invoice as any).collectedAmount === "number"
         ? (invoice as any).collectedAmount
         : (typeof invoice.paidAmount === "number" ? invoice.paidAmount : 0);
-      const newCollectedAmount = currentCollected + amount;
+      const totalPaise = toPaise(totalAmount);
+      const newCollectedPaise = toPaise(currentCollected) + toPaise(amount);
+      const newCollectedAmount = fromPaise(newCollectedPaise);
       finalCollectedAmount = newCollectedAmount;
 
-      const newPaidAmount = Math.min(totalAmount, newCollectedAmount);
+      const newPaidPaise = Math.min(totalPaise, newCollectedPaise);
+      const newPaidAmount = fromPaise(newPaidPaise);
       finalPaidAmount = newPaidAmount;
 
       // 1. Fetch customer details for denormalized payment record
@@ -434,9 +450,9 @@ export class AccountsRepository {
       });
 
       // 3. Handle payment calculation and reconciliation (Phase 6E - Option A)
-      const isPaidInFull = newPaidAmount >= totalAmount;
-      const confirmedRefunds = Math.max(0, (invoice as any).confirmedRefunds || 0);
-      const remainingToRefund = Math.max(0, newCollectedAmount - totalAmount - confirmedRefunds);
+      const isPaidInFull = newPaidPaise >= totalPaise;
+      const confirmedRefundsPaise = Math.max(0, toPaise((invoice as any).confirmedRefunds || 0));
+      const remainingToRefund = fromPaise(Math.max(0, newCollectedPaise - totalPaise - confirmedRefundsPaise));
       finalRemainingToRefund = remainingToRefund;
 
       txn.update(invoiceRef, {
@@ -449,6 +465,8 @@ export class AccountsRepository {
         updatedAt: serverTimestamp(),
       });
     });
+
+    if (wasReplay) return paymentId;
 
     try {
       const { auditRepository } = await import("./auditRepository");
@@ -482,7 +500,7 @@ export class AccountsRepository {
    * Format: `${prefix}-${year}-${padZero(count, 5)}` (e.g. `INV-2026-00001`).
    */
   async generateNextInvoiceNumber(customPrefix = "INV"): Promise<string> {
-    const year = new Date().getFullYear().toString();
+    const year = getTodayInTimezone("Asia/Kolkata").slice(0, 4);
     const counterRef = doc(db, "settings", "invoiceCounters");
     const maxRetries = 5;
 
@@ -525,24 +543,16 @@ export class AccountsRepository {
           );
           continue;
         }
-        console.error(
-          "[AccountsRepository] Failed to allocate sequential invoice number, falling back:",
-          err,
+        throw new Error(
+          `[AccountsRepository] Failed to allocate sequential GST invoice number after ${maxRetries} attempts: ${err instanceof Error ? err.message : String(err)}`,
         );
-        const rand3 = Math.floor(Math.random() * 1000)
-          .toString()
-          .padStart(3, "0");
-        return `${customPrefix}-${year}-${Date.now()}-${rand3}`;
       }
     }
-    const rand3 = Math.floor(Math.random() * 1000)
-      .toString()
-      .padStart(3, "0");
-    return `${customPrefix}-${year}-${Date.now()}-${rand3}`;
+    throw new Error("[AccountsRepository] Failed to allocate sequential GST invoice number.");
   }
 
   /**
-   * Generate a manual invoice (e.g. for one-time catering or adjustments).
+   * Generate a manual invoice (e.g. for one-time catering or adjustments) atomically with its sequential invoice number.
    */
   async generateInvoice(payload: {
     customerId: string;
@@ -550,38 +560,64 @@ export class AccountsRepository {
     description: string;
   }): Promise<void> {
     const invoiceId = crypto.randomUUID();
-    const invoiceNumber = await this.generateNextInvoiceNumber("INV");
-    await setDoc(doc(db, "invoices", invoiceId), {
-      id: invoiceId,
-      invoiceNumber,
-      customerId: payload.customerId,
-      subscriptionId: null,
-      lineItems: [
-        {
-          description: payload.description,
-          quantity: 1,
-          unitPrice: payload.amount,
-          amount: payload.amount,
-        },
-      ],
-      subtotal: payload.amount,
-      taxRate: 0,
-      taxAmount: 0,
-      totalAmount: payload.amount,
-      paidAmount: 0,
-      collectedAmount: 0,
-      remainingToRefund: 0,
-      creditApplied: 0,
-      currency: "INR",
-      status: "issued",
-      billingPeriodStart: new Date().toISOString().split("T")[0],
-      billingPeriodEnd: new Date().toISOString().split("T")[0],
-      dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-        .toISOString()
-        .split("T")[0],
-      paidAt: null,
-      paymentId: null,
-      createdAt: serverTimestamp(),
+    const todayIst = getTodayInTimezone("Asia/Kolkata");
+    const year = todayIst.slice(0, 4);
+    const dueDateIst = getTodayInTimezone(
+      "Asia/Kolkata",
+      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    );
+    const cleanAmount = fromPaise(toPaise(payload.amount));
+    const counterRef = doc(db, "settings", "invoiceCounters");
+    const invoiceRef = doc(db, "invoices", invoiceId);
+
+    await runTransaction(db, async (txn) => {
+      const counterDoc = await txn.get(counterRef);
+      let count = 0;
+      if (counterDoc.exists()) {
+        const data = counterDoc.data();
+        if (year in data && data[year] !== undefined) {
+          if (typeof data[year] === "number" && Number.isInteger(data[year]) && data[year] >= 0) {
+            count = data[year];
+          } else {
+            throw new Error(
+              `[AccountsRepository] Invalid invoice counter value for year ${year}: ${String(data[year])}`,
+            );
+          }
+        }
+      }
+      const newCount = count + 1;
+      const invoiceNumber = `INV-${year}-${String(newCount).padStart(5, "0")}`;
+      txn.set(counterRef, { [year]: newCount }, { merge: true });
+      txn.set(invoiceRef, {
+        id: invoiceId,
+        invoiceNumber,
+        customerId: payload.customerId,
+        subscriptionId: null,
+        lineItems: [
+          {
+            description: payload.description,
+            quantity: 1,
+            unitPrice: cleanAmount,
+            amount: cleanAmount,
+          },
+        ],
+        subtotal: cleanAmount,
+        taxRate: 0,
+        taxAmount: 0,
+        totalAmount: cleanAmount,
+        paidAmount: 0,
+        collectedAmount: 0,
+        remainingToRefund: 0,
+        creditApplied: 0,
+        currency: "INR",
+        status: "issued",
+        billingPeriodStart: todayIst,
+        billingPeriodEnd: todayIst,
+        dueDate: dueDateIst,
+        paidAt: null,
+        paymentId: null,
+        createdAt: serverTimestamp(),
+      });
     });
   }
 }

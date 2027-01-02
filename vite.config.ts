@@ -201,7 +201,6 @@ export default defineConfig(({ mode }) => {
   ],
   resolve: {
     alias: {
-      '@reduxjs/toolkit': path.resolve(__dirname, './node_modules/@reduxjs/toolkit/dist/redux-toolkit.legacy-esm.js'),
       '@hookform/resolvers/zod': path.resolve(__dirname, './node_modules/@hookform/resolvers/zod/dist/zod.js'),
       '@': path.resolve(__dirname, './src'),
     },

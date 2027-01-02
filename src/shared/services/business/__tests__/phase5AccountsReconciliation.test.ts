@@ -1064,6 +1064,62 @@ describe("Phase 5A: Financial Invariants, Canonical Ledger Credits & Payment Rec
         }),
       ).rejects.toThrow("Resulting balance cannot be negative");
     });
+
+    it("suppresses duplicate auditRepository.logAction and ledger writes on idempotencyKey replay", async () => {
+      const logActionSpy = vi
+        .spyOn(auditRepository, "logAction")
+        .mockResolvedValue("audit-id" as any);
+      const existingEntries = new Map<string, { balanceAfter: number }>();
+      let userUpdates = 0;
+      let ledgerSets = 0;
+
+      vi.mocked(runTransaction).mockImplementation(async (_db: any, cb: any) => {
+        const mockTxn = {
+          get: vi.fn().mockImplementation(async (ref: any) => {
+            const p = String(ref?.path || "");
+            if (p.includes("/ledger/")) {
+              const existing = existingEntries.get(ref.id);
+              return existing
+                ? { exists: () => true, data: () => existing }
+                : { exists: () => false, data: () => undefined };
+            }
+            return { exists: () => true, data: () => ({ creditBalance: 300 }) };
+          }),
+          update: vi.fn().mockImplementation(() => {
+            userUpdates += 1;
+          }),
+          set: vi.fn().mockImplementation((ref: any, data: any) => {
+            ledgerSets += 1;
+            existingEntries.set(ref.id, { balanceAfter: data.balanceAfter });
+          }),
+        };
+        return cb(mockTxn);
+      });
+
+      const first = await ledgerRepository.adjustCustomerCredit({
+        customerId: "cust-10",
+        amount: 200,
+        reason: "Goodwill credit",
+        actorId: "admin-1",
+        actorRole: "admin",
+        idempotencyKey: "credit-replay-1",
+      });
+
+      const replay = await ledgerRepository.adjustCustomerCredit({
+        customerId: "cust-10",
+        amount: 200,
+        reason: "Goodwill credit",
+        actorId: "admin-1",
+        actorRole: "admin",
+        idempotencyKey: "credit-replay-1",
+      });
+
+      expect(first).toEqual({ entryId: "adj_credit-replay-1", balanceAfter: 500 });
+      expect(replay).toEqual({ entryId: "adj_credit-replay-1", balanceAfter: 500 });
+      expect(userUpdates).toBe(1);
+      expect(ledgerSets).toBe(1);
+      expect(logActionSpy).toHaveBeenCalledTimes(1);
+    });
   });
 
   // ---------------------------------------------------------------------------

@@ -162,7 +162,7 @@ class AuditRepository extends BaseRepository<AuditLog> {
     }
     if (filters.endDate) {
       constraints.push(
-        where("timestamp", "<=", new Date(`${filters.endDate}T23:59:59+05:30`)),
+        where("timestamp", "<=", new Date(`${filters.endDate}T23:59:59.999+05:30`)),
       );
     }
 

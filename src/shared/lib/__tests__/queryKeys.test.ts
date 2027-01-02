@@ -114,9 +114,13 @@ describe("queryKeys factory", () => {
     expect(queryKeys.kitchen.mealTypeOrders("2026-09-19", "lunch")).toEqual([
       "kitchen",
       "orders",
+      "byMealType",
       "2026-09-19",
       "lunch",
     ]);
+    expect(queryKeys.kitchen.mealTypeOrders("2026-09-19", "lunch")).not.toEqual(
+      queryKeys.kitchen.dayOrders("2026-09-19", "lunch"),
+    );
   });
 
   it("generates correct keys for delivery", () => {

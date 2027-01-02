@@ -68,7 +68,11 @@ export function formatInvoicePdfFilename(params: {
     }
   }
 
-  const invoiceNum = (params.invoiceNumber || "").trim();
+  const invoiceNum = (params.invoiceNumber || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
   if (invoiceNum) {
     parts.push(invoiceNum);
   }

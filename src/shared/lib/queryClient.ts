@@ -27,8 +27,9 @@ export const queryClient = new QueryClient({
     },
   },
   mutationCache: new MutationCache({
-    onError: (error) => {
-      // Global error handler for mutations. Extracts a friendly message and prevents raw Firebase errors.
+    onError: (error, _variables, _context, mutation) => {
+      // Avoid duplicate stacked error toasts when a mutation defines its own onError handler.
+      if (mutation.options.onError) return;
       toast.error(extractErrorMessage(error));
     },
   }),
