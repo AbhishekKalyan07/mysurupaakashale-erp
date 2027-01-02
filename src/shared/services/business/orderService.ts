@@ -42,6 +42,7 @@ import {
   isSundayInTimezone,
 } from "@/shared/lib/date";
 import { formatAllottedId, isFormattedDisplayId } from "@/shared/utils/displayId";
+import { toPaise, fromPaise } from "@/shared/utils/currency";
 import { resolveOperationalZoneAndKitchen } from "./operationalRouter";
 import { pricingService } from "./pricingService";
 import { operationalSettingsService } from "./operationalSettingsService";
@@ -366,6 +367,52 @@ class OrderService {
     }
 
     const runId = `${today}_${mealType}`;
+    const lockRef = doc(db, "automationLocks", `daily_order_gen_${runId}`);
+    const ownerRunId = `${runId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const LEASE_MS = 20 * 60 * 1000;
+    let lockAcquired = false;
+
+    try {
+      lockAcquired = await runTransaction(db, async (txn) => {
+        const lockSnap = await txn.get(lockRef);
+        const nowMs = Date.now();
+        if (lockSnap.exists()) {
+          const data = lockSnap.data() as {
+            status?: string;
+            expiresAtMs?: number;
+          };
+          if (
+            data.status === "running" &&
+            typeof data.expiresAtMs === "number" &&
+            data.expiresAtMs > nowMs
+          ) {
+            return false;
+          }
+        }
+        txn.set(lockRef, {
+          runId,
+          ownerRunId,
+          status: "running",
+          acquiredAt: serverTimestamp(),
+          expiresAtMs: nowMs + LEASE_MS,
+        });
+        return true;
+      });
+    } catch (lockErr) {
+      console.warn(
+        `[orderService] Unable to acquire lease ${lockRef.id}; proceeding cautiously:`,
+        lockErr,
+      );
+      lockAcquired = true;
+    }
+
+    if (!lockAcquired) {
+      console.warn(
+        `[orderService] Skipping ${runId}: another order generation run holds an active lease.`,
+      );
+      return { generated: 0, failed: 0 };
+    }
+
     const existingRun = await orderGenerationRunRepository.getById(runId);
 
     if (existingRun && existingRun.status === "success") {
@@ -578,8 +625,17 @@ class OrderService {
                 existingOrder.status === "cancelled" ||
                 existingOrder.status === "skipped"
               ) {
-                // The order was inappropriately left in cancelled/skipped status (e.g. from a past unskip/resume).
-                // Restore it to scheduled!
+                // Never resurrect orders explicitly cancelled by admin, holiday, or subscription cancellation.
+                const reason = (existingOrder as any).cancellationReason;
+                if (
+                  reason === "admin" ||
+                  reason === "holiday" ||
+                  reason === "subscription_cancelled"
+                ) {
+                  success = true;
+                  continue;
+                }
+                // Restore orders left cancelled/skipped from a prior customer unskip/resume.
                 const order = this.buildOrderSnapshot(
                   sub,
                   pref,
@@ -886,6 +942,25 @@ class OrderService {
         error: error.message,
       } as any);
       throw error;
+    } finally {
+      if (lockAcquired) {
+        try {
+          await runTransaction(db, async (txn) => {
+            const snap = await txn.get(lockRef);
+            if (snap.exists() && snap.data()?.ownerRunId === ownerRunId) {
+              txn.set(lockRef, {
+                runId,
+                ownerRunId,
+                status: "released",
+                releasedAt: serverTimestamp(),
+                expiresAtMs: 0,
+              });
+            }
+          });
+        } catch (relErr) {
+          console.warn(`[orderService] Failed to release lease ${lockRef.id}:`, relErr);
+        }
+      }
     }
   }
 
@@ -1611,8 +1686,8 @@ class OrderService {
         if (invExists && invData) {
           if (!alreadyHasLineItem) {
             const updatedLineItems = [...existingLineItems, newLineItem];
-            const newSubtotal = (invData.subtotal || 0) + total;
-            const newTotalAmount = (invData.totalAmount || 0) + total;
+            const newSubtotal = fromPaise(toPaise(invData.subtotal || 0) + toPaise(total));
+            const newTotalAmount = fromPaise(toPaise(invData.totalAmount || 0) + toPaise(total));
             txn.update(targetInvoiceRef, {
               lineItems: updatedLineItems,
               subtotal: newSubtotal,
@@ -2436,20 +2511,13 @@ class OrderService {
   async updateOrderStatus(
     orderId: string,
     status: import("@/shared/types").OrderStatus,
+    options?: { notes?: string; adminOverrideReason?: string },
   ): Promise<void> {
     if (!orderId || !status) {
       throw new Error("Order ID and Status are required.");
     }
-    const order = await orderRepository.getById(orderId);
-    if (!order) {
-      throw new Error(`Order with ID ${orderId} not found.`);
-    }
-    if (order.status === status) {
-      return;
-    }
-    await orderRepository.update(orderId, {
-      status,
-      updatedAt: serverTimestamp() as unknown as Timestamp,
+    await orderRepository.updateWorkflow(orderId, status, options?.notes, {
+      adminOverrideReason: options?.adminOverrideReason,
     });
   }
 
@@ -3514,7 +3582,7 @@ class OrderService {
       itemsLabel: finalItemsLabel,
       packingNotes: dailyMeal?.description || undefined,
       selectedOptionId: pref.selectedOptionId ?? null,
-      price: pricingService.calculateMealPrice(sub, mealType),
+      price: pricingService.calculateMealPrice(sub, mealType, date),
       currency: "INR",
       status: "scheduled",
       deliveryAddressId: sub.deliveryAddressId ?? null,

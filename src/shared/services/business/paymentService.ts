@@ -462,6 +462,21 @@ class PaymentService {
         }
       }
 
+      // Pre-read sequential invoice counter BEFORE any transaction writes (Firestore requires all reads first).
+      let receiptInvoiceCounterRef: ReturnType<typeof doc> | null = null;
+      let receiptInvoiceYear = "";
+      let receiptNextCount = 1;
+      if (!matchingInvoiceSnap?.exists() && !isDeposit) {
+        receiptInvoiceYear = getTodayInTimezone("Asia/Kolkata").slice(0, 4);
+        receiptInvoiceCounterRef = doc(db, "settings", "invoiceCounters");
+        const counterSnap = await t.get(receiptInvoiceCounterRef);
+        const rawCounter = counterSnap.exists() ? counterSnap.data()?.[receiptInvoiceYear] : undefined;
+        receiptNextCount =
+          typeof rawCounter === "number" && Number.isInteger(rawCounter) && rawCounter >= 0
+            ? rawCounter + 1
+            : 1;
+      }
+
       t.update(paymentRef, {
         status: "verified",
         verificationDate: serverTimestamp(),
@@ -528,7 +543,7 @@ class PaymentService {
         (payment as any)._persistedInvoiceNumber = invData.invoiceNumber;
         (payment as any)._invoiceTotalAmount = invTotal;
         (payment as any)._invoicePaidAmount = newPaidAmount;
-        (payment as any)._invoiceRemainingBalance = Math.max(0, invTotal - newPaidAmount);
+        (payment as any)._invoiceRemainingBalance = fromPaise(Math.max(0, toPaise(invTotal) - toPaise(newPaidAmount)));
       } else if (
         matchingInvoiceSnap?.exists() &&
         matchingInvoiceSnap.data().status === "paid"
@@ -560,12 +575,15 @@ class PaymentService {
         (payment as any)._persistedInvoiceNumber = invData.invoiceNumber;
         (payment as any)._invoiceTotalAmount = invTotal;
         (payment as any)._invoicePaidAmount = newPaidAmount;
-        (payment as any)._invoiceRemainingBalance = Math.max(0, invTotal - newPaidAmount);
+        (payment as any)._invoiceRemainingBalance = fromPaise(Math.max(0, toPaise(invTotal) - toPaise(newPaidAmount)));
       } else if (!matchingInvoiceSnap?.exists() && !isDeposit) {
         // Only create receipt invoice if no matching invoice exists and it's not a security deposit
         const invoiceId = crypto.randomUUID();
         const invoiceRef = doc(db, "invoices", invoiceId);
-        const invoiceNumber = `INV-${payment.customerId.substring(0, 4).toUpperCase()}-${Date.now()}-${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
+        if (receiptInvoiceCounterRef) {
+          t.set(receiptInvoiceCounterRef, { [receiptInvoiceYear]: receiptNextCount }, { merge: true });
+        }
+        const invoiceNumber = `INV-${receiptInvoiceYear}-${String(receiptNextCount).padStart(5, "0")}`;
 
         t.set(invoiceRef, {
           id: invoiceId,

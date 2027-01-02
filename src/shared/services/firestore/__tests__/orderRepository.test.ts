@@ -355,7 +355,7 @@ describe("orderRepository", () => {
           const transaction = {
             get: vi.fn(async () => ({
               exists: () => true,
-              data: () => ({ status: "pending" }),
+              data: () => ({ status: "scheduled" }),
             })),
             set: vi.fn(),
             update: vi.fn(),
@@ -380,7 +380,7 @@ describe("orderRepository", () => {
           const transaction = {
             get: vi.fn(async () => ({
               exists: () => true,
-              data: () => ({ status: "pending" }),
+              data: () => ({ status: "scheduled" }),
             })),
             set: vi.fn(),
             update: vi.fn(),
