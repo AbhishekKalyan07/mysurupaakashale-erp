@@ -31,7 +31,14 @@ import {
   hydrateFirestoreTimestamps,
   restoreBackupData,
   runRestore,
+  verifyBackupManifest,
 } from "../restore";
+import {
+  decryptBufferGcm,
+  encryptBufferGcm,
+  sha256Hex,
+  type BackupManifest,
+} from "../backupCrypto";
 
 describe("restore.ts — hydrateFirestoreTimestamps (Nit 11)", () => {
   it("hydrates Firestore v12 Timestamp.toJSON() shape into Timestamp instances", () => {
@@ -277,6 +284,46 @@ describe("restore.ts — project guard (R2.5) and wildcard subcollection restore
         },
       },
     ]);
+  });
+});
+
+describe("backupCrypto & verifyBackupManifest (Phase C)", () => {
+  it("encrypts and decrypts payloads with AES-256-GCM and rejects tampering", () => {
+    const plain = Buffer.from(JSON.stringify({ orders: [{ id: "o1" }] }), "utf-8");
+    const enc = encryptBufferGcm(plain, "strong-test-passphrase");
+    expect(enc.subarray(0, 5).toString("ascii")).toBe("MPBK1");
+    expect(decryptBufferGcm(enc, "strong-test-passphrase").equals(plain)).toBe(true);
+
+    // Flip a byte in ciphertext -> authentication tag verification must fail
+    const tampered = Buffer.from(enc);
+    tampered[tampered.length - 1] ^= 0xff;
+    expect(() => decryptBufferGcm(tampered, "strong-test-passphrase")).toThrow();
+
+    // Wrong passphrase must fail
+    expect(() => decryptBufferGcm(enc, "wrong-passphrase")).toThrow();
+  });
+
+  it("verifies matching SHA-256 manifest and blocks mismatched checksums", () => {
+    const raw = JSON.stringify({ users: [{ id: "u1" }] });
+    const manifest: BackupManifest = {
+      schemaVersion: 1,
+      createdAtIst: "2027-01-02T01:30:00Z",
+      projectId: "demo-test",
+      encryption: "aes-256-gcm",
+      files: [
+        {
+          filename: "backup.json",
+          sha256: sha256Hex(raw),
+          bytes: Buffer.byteLength(raw, "utf-8"),
+          kind: "firestore",
+          recordCount: 1,
+        },
+      ],
+    };
+
+    expect(() => verifyBackupManifest(raw, manifest, "backup.json")).not.toThrow();
+    expect(() => verifyBackupManifest(raw + " ", manifest, "backup.json")).toThrow(/checksum mismatch/i);
+    expect(() => verifyBackupManifest(raw, manifest, "missing.json")).toThrow(/not listed/i);
   });
 });
 

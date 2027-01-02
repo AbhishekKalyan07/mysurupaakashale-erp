@@ -1,51 +1,23 @@
-# Firestore and Storage Backup Strategy
+# Firestore and Auth Backup Strategy
 
-## Overview
+## Actual Automated Backups (GitHub Actions)
 
-The Mysuru Paakashale ERP relies on Firebase Firestore and Cloud Storage. We implement automated, scheduled backups for both services to ensure data safety.
+Backups run via **GitHub Actions** (Spark-plan compatible, no Cloud Functions required):
 
-## Required Permissions
+- **Daily Backup** (`.github/workflows/daily-backup.yml`, `01:30 IST` / `20:00 UTC`):
+  - Exports all active Firestore collections + subcollections (`src/shared/services/firestore/automationService.ts`)
+  - Exports Firebase Auth user metadata (`scripts/automation/backupAuth.ts` — UIDs, emails, phones, verified flags, disabled status, custom claims; **excludes password hashes**)
+  - Generates `manifest_<timestamp>.json` with `schemaVersion: 1`, doc/user counts, and per-file `sha256` checksums
+  - Encrypts all output files with authenticated **AES-256-GCM** (`scripts/automation/backupCrypto.ts`, `MPBK1` envelope)
+  - Uploads encrypted artifacts to GitHub Actions (**90-day retention**)
+  - Optional off-site sync: automatically uploads to **GCS** (`BACKUP_GCS_BUCKET` secret) and/or **S3** (`BACKUP_S3_BUCKET` + AWS secrets) when configured for 12-month lifecycle retention.
+- **Weekly & Monthly Workflows** (`.github/workflows/weekly.yml`, `.github/workflows/monthly.yml`): retain encrypted weekly snapshots and monthly Excel/JSON exports.
 
-To run backups, the service account or user must have:
-- `roles/datastore.importExportAdmin`
-- `roles/storage.admin`
+## Required Secrets
+- `BACKUP_ENCRYPTION_KEY` (required — workflows fail closed if missing)
+- `FIREBASE_SERVICE_ACCOUNT` (Admin SDK auth for Auth export & automation)
+- Optional off-site retention: `BACKUP_GCS_BUCKET`, or `BACKUP_S3_BUCKET` + `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_DEFAULT_REGION`
+- Alerting: `ALERT_WEBHOOK_URL` (optional; GitHub `ops-alert` Issue is always opened on failure)
 
-Required Google Cloud APIs:
-- Cloud Datastore API
-- Cloud Storage API
-
-## Firestore Backup
-
-Firestore backups are managed via `gcloud` and exported to a Google Cloud Storage bucket dedicated to backups.
-
-### Automated Backups
-
-1. Create a Cloud Storage bucket for backups:
-   ```bash
-   gsutil mb -c standard -l ASIA-SOUTH1 gs://YOUR_PROJECT_ID-firestore-backups
-   ```
-2. Schedule the export using Cloud Scheduler and Cloud Functions (or a cron job on a VM).
-
-### Manual Backup Script
-
-You can run the backup script manually:
-```bash
-./scripts/backup-firestore.sh
-```
-
-## Storage Backup
-
-Firebase Storage can be backed up using the Storage Transfer Service or `gsutil`.
-
-### Manual Storage Backup
-```bash
-gsutil -m rsync -r gs://YOUR_PROJECT_ID.appspot.com gs://YOUR_PROJECT_ID-storage-backups
-```
-
-## Retention Policy
-
-- **Daily Backups**: Retained for 7 days.
-- **Weekly Backups**: Retained for 4 weeks.
-- **Monthly Backups**: Retained for 12 months.
-
-Configure Object Lifecycle Management on the backup bucket to enforce this retention policy automatically.
+## Restoring a Backup
+See [disaster-recovery.md](./disaster-recovery.md) for decryption, SHA-256 manifest verification, and emulator/production restore commands.

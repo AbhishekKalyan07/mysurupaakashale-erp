@@ -1,0 +1,104 @@
+name: Daily Backup (Firestore + Auth)
+
+on:
+  schedule:
+    # 20:00 UTC = 01:30 IST (after daily order generation completes at 00:05 IST)
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: daily-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Export, Verify & Encrypt Daily Backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify Backup Encryption Key
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "::error::BACKUP_ENCRYPTION_KEY secret is empty or missing. Refusing to run unencrypted backup job."
+            exit 1
+          fi
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Daily Firestore & Auth Backup
+        env:
+          FIREBASE_AUTOMATION_API_KEY: ${{ secrets.FIREBASE_AUTOMATION_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: npx vite-node --config vite.config.ts scripts/automation/dailyBackup.ts
+
+      - name: Encrypt Backup Artifacts (AES-256-GCM)
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: npx vite-node --config vite.config.ts scripts/automation/backupCrypto.ts encrypt-dir backup
+
+      - name: Upload Encrypted Backup Artifact (90d retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-backup-${{ github.run_id }}
+          path: backup/*.enc
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Optional off-site GCS backup sync
+        env:
+          BACKUP_GCS_BUCKET: ${{ secrets.BACKUP_GCS_BUCKET }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$BACKUP_GCS_BUCKET" ]; then
+            echo "BACKUP_GCS_BUCKET not configured; skipping off-site GCS sync."
+            exit 0
+          fi
+          SA_FILE="${{ runner.temp }}/gcs-sa.json"
+          trimmed=$(printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | sed -e 's/^[[:space:]]*//')
+          case "$trimmed" in
+            \{*) printf '%s' "$trimmed" > "$SA_FILE" ;;
+            *) printf '%s' "$trimmed" | base64 -d > "$SA_FILE" ;;
+          esac
+          gcloud auth activate-service-account --key-file="$SA_FILE" --quiet
+          gsutil -m cp backup/*.enc "gs://${BACKUP_GCS_BUCKET}/daily/$(TZ=Asia/Kolkata date +%Y-%m-%d)/"
+          rm -f "$SA_FILE"
+
+      - name: Optional off-site S3 backup sync
+        env:
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION || 'ap-south-1' }}
+        run: |
+          if [ -z "$BACKUP_S3_BUCKET" ]; then
+            echo "BACKUP_S3_BUCKET not configured; skipping off-site S3 sync."
+            exit 0
+          fi
+          aws s3 cp backup/ "s3://${BACKUP_S3_BUCKET}/daily/$(TZ=Asia/Kolkata date +%Y-%m-%d)/" --recursive --exclude "*" --include "*.enc"
+
+      - name: Notify on failure
+        if: failure()
+        uses: ./.github/actions/ops-alert
+        with:
+          workflow_name: 'Daily Backup'
+          webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}
