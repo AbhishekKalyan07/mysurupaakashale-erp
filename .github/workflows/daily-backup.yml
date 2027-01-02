@@ -65,11 +65,14 @@ jobs:
           retention-days: 90
 
       - name: Optional off-site GCS backup sync
-        if: ${{ secrets.BACKUP_GCS_BUCKET != '' }}
         env:
           BACKUP_GCS_BUCKET: ${{ secrets.BACKUP_GCS_BUCKET }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
+          if [ -z "$BACKUP_GCS_BUCKET" ]; then
+            echo "BACKUP_GCS_BUCKET not configured; skipping off-site GCS sync."
+            exit 0
+          fi
           SA_FILE="${{ runner.temp }}/gcs-sa.json"
           trimmed=$(printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | sed -e 's/^[[:space:]]*//')
           case "$trimmed" in
@@ -81,13 +84,16 @@ jobs:
           rm -f "$SA_FILE"
 
       - name: Optional off-site S3 backup sync
-        if: ${{ secrets.BACKUP_S3_BUCKET != '' }}
         env:
           BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION || 'ap-south-1' }}
         run: |
+          if [ -z "$BACKUP_S3_BUCKET" ]; then
+            echo "BACKUP_S3_BUCKET not configured; skipping off-site S3 sync."
+            exit 0
+          fi
           aws s3 cp backup/ "s3://${BACKUP_S3_BUCKET}/daily/$(TZ=Asia/Kolkata date +%Y-%m-%d)/" --recursive --exclude "*" --include "*.enc"
 
       - name: Notify on failure
