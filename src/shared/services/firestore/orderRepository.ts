@@ -65,6 +65,26 @@ export function mapWorkflowHistoryDoc(
  * The `orders` collection is the single operational source of truth after
  * `generateDailyOrders` runs each morning.
  */
+export const ALLOWED_ORDER_TRANSITIONS: Readonly<
+  Record<OrderStatus, readonly OrderStatus[]>
+> = {
+  scheduled: ["preparing", "packing", "packed", "ready_for_pickup", "skipped", "cancelled", "locked"],
+  locked: ["preparing", "packing", "packed", "cancelled", "reopened"],
+  preparing: ["packing", "packed", "ready_for_pickup", "cancelled"],
+  packing: ["packed", "ready_for_pickup", "cancelled"],
+  packed: ["ready_for_pickup", "picked_up", "cancelled"],
+  ready_for_pickup: ["picked_up", "out_for_delivery", "cancelled"],
+  picked_up: ["out_for_delivery", "delivered", "failed_delivery"],
+  out_for_delivery: ["delivered", "failed_delivery"],
+  failed_delivery: ["out_for_delivery", "returned_delivery", "reopened", "cancelled"],
+  reopened: ["scheduled", "preparing", "out_for_delivery", "delivered", "cancelled"],
+  delivered: ["closed"],
+  returned_delivery: ["closed"],
+  skipped: ["closed"],
+  cancelled: ["closed"],
+  closed: [],
+};
+
 class OrderRepository extends BaseRepository<Order> {
   constructor() {
     super(db, "orders", createConverter<Order>());
@@ -355,6 +375,7 @@ class OrderRepository extends BaseRepository<Order> {
     orderId: string,
     newStatus: string,
     notes?: string,
+    options?: { adminOverrideReason?: string },
   ): Promise<void> {
     if (!orderId) throw new Error("Order ID is required");
     const validStatuses: ReadonlySet<string> = new Set([
@@ -372,32 +393,28 @@ class OrderRepository extends BaseRepository<Order> {
       "cancelled",
       "locked",
       "closed",
+      "reopened",
     ]);
     if (!validStatuses.has(newStatus)) {
       throw new Error(`Invalid order workflow status: ${newStatus}`);
     }
 
-    // Phase 7: Client-side workflow update with history tracking
+    const overrideReason = options?.adminOverrideReason?.trim() || "";
+
+    // Phase 7: Client-side workflow update with transition matrix & history tracking
     await runTransaction(db, async (t) => {
       const orderRef = doc(db, "orders", orderId);
       const snap = await t.get(orderRef);
       if (!snap.exists()) throw new Error("Order not found");
 
       const oldData = snap.data() as Order;
-      const terminalStatuses = new Set([
-        "delivered",
-        "cancelled",
-        "skipped",
-        "returned_delivery",
-        "closed",
-      ]);
-      if (
-        terminalStatuses.has(oldData.status) &&
-        oldData.status !== newStatus
-      ) {
-        throw new Error(
-          `Cannot transition order ${orderId} from terminal status ${oldData.status} to ${newStatus}`,
-        );
+      if (oldData.status !== newStatus) {
+        const allowed = ALLOWED_ORDER_TRANSITIONS[oldData.status] || [];
+        if (!allowed.includes(newStatus as OrderStatus) && !overrideReason) {
+          throw new Error(
+            `Cannot transition order ${orderId} from ${oldData.status} to ${newStatus}`,
+          );
+        }
       }
 
       const payload: Partial<Order> = {
@@ -433,10 +450,11 @@ class OrderRepository extends BaseRepository<Order> {
       t.set(historyRef, {
         fromStatus: oldData.status,
         toStatus: newStatus,
-        notes: notes || null,
+        notes: overrideReason
+          ? `[ADMIN OVERRIDE] ${overrideReason}${notes ? ` — ${notes}` : ""}`
+          : notes || null,
+        adminOverrideReason: overrideReason || null,
         changedAt: serverTimestamp(),
-        // Bug #5 fix: record the real authenticated UID instead of the
-        // hardcoded 'user' placeholder that was committed to production.
         changedBy: auth.currentUser?.uid ?? "unknown",
       });
     });

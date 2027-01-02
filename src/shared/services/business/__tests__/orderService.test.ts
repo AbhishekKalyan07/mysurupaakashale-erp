@@ -693,36 +693,41 @@ describe("orderService", () => {
     });
 
     it("throws if order not found", async () => {
-      vi.spyOn(orderRepository, "getById").mockResolvedValue(null);
+      vi.spyOn(orderRepository, "updateWorkflow").mockRejectedValueOnce(
+        new Error("Order not found"),
+      );
       await expect(
         orderService.updateOrderStatus("ord1", "delivered"),
-      ).rejects.toThrow("Order with ID ord1 not found.");
+      ).rejects.toThrow("Order not found");
     });
 
-    it("returns early if already in target status (idempotency)", async () => {
-      vi.spyOn(orderRepository, "getById").mockResolvedValue({
-        id: "ord1",
-        status: "delivered",
-      } as any);
-      vi.spyOn(orderRepository, "update").mockResolvedValue();
+    it("delegates to transactional updateWorkflow with idempotent status", async () => {
+      const spy = vi
+        .spyOn(orderRepository, "updateWorkflow")
+        .mockResolvedValueOnce();
 
       await orderService.updateOrderStatus("ord1", "delivered");
 
-      expect(orderRepository.update).not.toHaveBeenCalled();
+      expect(spy).toHaveBeenCalledWith("ord1", "delivered", undefined, {
+        adminOverrideReason: undefined,
+      });
     });
 
-    it("updates status correctly", async () => {
-      vi.spyOn(orderRepository, "getById").mockResolvedValue({
-        id: "ord1",
-        status: "scheduled",
-      } as any);
-      vi.spyOn(orderRepository, "update").mockResolvedValue();
+    it("delegates status updates and admin override reason to updateWorkflow", async () => {
+      const spy = vi
+        .spyOn(orderRepository, "updateWorkflow")
+        .mockResolvedValueOnce();
 
-      await orderService.updateOrderStatus("ord1", "delivered");
+      await orderService.updateOrderStatus("ord1", "preparing", {
+        notes: "Kitchen started",
+        adminOverrideReason: "Manual correction",
+      });
 
-      expect(orderRepository.update).toHaveBeenCalledWith(
+      expect(spy).toHaveBeenCalledWith(
         "ord1",
-        expect.objectContaining({ status: "delivered" }),
+        "preparing",
+        "Kitchen started",
+        { adminOverrideReason: "Manual correction" },
       );
     });
   });

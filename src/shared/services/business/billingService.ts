@@ -1054,7 +1054,7 @@ class BillingService {
       );
       if (adjRes.adjusted) {
         invoicesAdjusted++;
-        totalDeducted += adjRes.deductedAmount;
+        totalDeducted = fromPaise(toPaise(totalDeducted) + toPaise(adjRes.deductedAmount));
       }
     }
 
@@ -1092,7 +1092,14 @@ class BillingService {
           (inv) =>
             !inv.id?.startsWith("inv_addon_") &&
             (inv.subscriptionId === subscription.id || !inv.subscriptionId) &&
-            (inv.status === "issued" || inv.status === "draft" || inv.status === "overdue" || inv.status === "paid"),
+            (inv.status === "issued" || inv.status === "draft" || inv.status === "overdue" || inv.status === "paid") &&
+            (!inv.billingPeriodStart ||
+              !inv.billingPeriodEnd ||
+              orders.some(
+                (o) =>
+                  o.date >= inv.billingPeriodStart! &&
+                  o.date <= inv.billingPeriodEnd!,
+              )),
         );
         if (openInv) {
           targetInvoice = openInv;
@@ -1152,17 +1159,20 @@ class BillingService {
           continue;
         }
 
-        // Calculate authoritative price for this cancelled meal
-        let mealPrice = order.price || 0;
-        if (!mealPrice || mealPrice <= 0) {
-          if (order.isAddon) {
-            mealPrice = (order.addonUnitPrice || 0) * (order.addonQuantity || 1);
-          } else {
-            mealPrice = pricingService.calculateCancellationAmount(
-              subscription,
-              [order.mealType],
-            );
-          }
+        // Calculate authoritative price for this cancelled meal (unit price * quantity for non-addon orders)
+        let mealPrice = 0;
+        if (order.isAddon) {
+          mealPrice =
+            order.price && order.price > 0
+              ? order.price
+              : (order.addonUnitPrice || 0) * (order.addonQuantity || 1);
+        } else {
+          const qty = Math.max(1, order.mealQuantity || subscription.quantity || 1);
+          const unitPrice =
+            order.price && order.price > 0
+              ? order.price
+              : pricingService.calculateCancellationAmount(subscription, [order.mealType]);
+          mealPrice = fromPaise(toPaise(unitPrice) * qty);
         }
 
         const mealPricePaise = toPaise(mealPrice);
