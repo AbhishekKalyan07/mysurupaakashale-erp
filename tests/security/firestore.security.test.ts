@@ -971,14 +971,24 @@ withEmulator('🔐 Firestore Security Rules — Full Penetration Suite', () => {
     });
 
     it('ALLOW: Legitimate existing one-time/trial flow succeeds (future date before cutoff)', async () => {
-      // Seed the meal plan so the price validation passes
+      // Seed the meal plan, zone, and customer's delivery address
       const adminDb = env.authenticatedContext(ADMIN_UID).firestore();
       await setDoc(doc(adminDb, 'mealPlans', 'basic-plan'), { pricePerDay: 150, pricingMatrix: { lunch: 150 } });
       await setDoc(doc(adminDb, 'deliveryZones', 'zone-test'), { kitchenId: 'kitchen-test' });
+      await setDoc(doc(adminDb, 'users', CUSTOMER_A_UID, 'addresses', 'addr1'), { id: 'addr1', line1: 'Test Addr' });
 
       const db = env.authenticatedContext(CUSTOMER_A_UID).firestore();
-      // validOneTimeOrder uses 2099-05-05 and 'lunch', which is a future lunch before its cutoff
-      await assertSucceeds(setDoc(doc(db, 'orders', 'trial-valid'), validOneTimeOrder));
+      // Atomic batch creating order + trialClaims/{uid} enforces one-time trial policy
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'orders', 'trial-valid'), { ...validOneTimeOrder, id: 'trial-valid' });
+      batch.set(doc(db, 'trialClaims', CUSTOMER_A_UID), { customerId: CUSTOMER_A_UID, orderId: 'trial-valid' });
+      await assertSucceeds(batch.commit());
+
+      // Second trial claim by the same customer must be rejected
+      const batch2 = writeBatch(db);
+      batch2.set(doc(db, 'orders', 'trial-valid-2'), { ...validOneTimeOrder, id: 'trial-valid-2' });
+      batch2.set(doc(db, 'trialClaims', CUSTOMER_A_UID), { customerId: CUSTOMER_A_UID, orderId: 'trial-valid-2' });
+      await assertFails(batch2.commit());
     });
   });
 

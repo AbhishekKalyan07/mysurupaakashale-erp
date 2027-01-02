@@ -28,7 +28,7 @@ import { PremiumButton as Button } from "@/shared/components/ui/PremiumButton";
 import { PremiumInput as Input } from "@/shared/components/ui/PremiumInput";
 import { PremiumBadge as Badge } from "@/shared/components/ui/PremiumBadge";
 import { HeroBanner } from "@/shared/components/ui/HeroBanner";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { doc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from "@/shared/lib/firebase";
 import { deliveryZoneRepository } from "@/shared/services/firestore/deliveryZoneRepository";
 import { resolveOperationalZoneAndKitchen, isMysuruCityPincode } from "@/shared/services/business/operationalRouter";
@@ -440,29 +440,29 @@ export function CustomerDashboardPage() {
                       variant="secondary"
                       size="sm"
                       onClick={() => navigate("/customer/feedback")}
-                      className="text-primary border-primary/20 hover:bg-gold/10 hover:text-gold hover:border-gold/30 font-bold text-xs"
+                      className="text-primary border-primary/20 hover:bg-gold/10 hover:text-gold-dark hover:border-gold/30 font-bold text-xs whitespace-nowrap"
                     >
-                      My Feedback{" "}
-                      <MessageSquare size={14} className="ml-1.5" />
+                      <MessageSquare size={14} className="mr-1.5 shrink-0" />
+                      My Feedback
                     </Button>
                     <Button
                       variant="secondary"
                       size="sm"
                       onClick={() => setShowFeedbackModal(true)}
-                      className="text-primary border-primary/20 hover:bg-gold/10 hover:text-gold hover:border-gold/30 font-bold text-xs"
+                      className="text-primary border-primary/20 hover:bg-gold/10 hover:text-gold-dark hover:border-gold/30 font-bold text-xs whitespace-nowrap"
                     >
-                      Report Issue{" "}
-                      <MessageSquareWarning size={14} className="ml-1.5" />
+                      <MessageSquareWarning size={14} className="mr-1.5 shrink-0" />
+                      Report Issue
                     </Button>
                     {subscription.status === "paused" ? (
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() => setShowResumeModal(true)}
-                        className="text-success border-success/30 hover:bg-success/10 font-bold text-xs"
+                        className="text-success border-success/30 hover:bg-success/10 font-bold text-xs whitespace-nowrap"
                       >
-                        Resume{" "}
-                        <Play size={14} className="ml-1.5 fill-current" />
+                        <Play size={14} className="mr-1.5 shrink-0 fill-current" />
+                        Resume
                       </Button>
                     ) : subscription.status === "active" ? (
                       <>
@@ -476,25 +476,28 @@ export function CustomerDashboardPage() {
                                 setAddonDefaultMeal(undefined);
                                 setShowAddAddonModal(true);
                               }}
-                              className="text-gold-dark border-gold/30 hover:bg-gold/10 font-bold text-xs"
+                              className="text-gold-dark border-gold/30 hover:bg-gold/10 font-bold text-xs whitespace-nowrap"
                             >
-                              + Add-on <PlusCircle size={14} className="ml-1.5" />
+                              <PlusCircle size={14} className="mr-1.5 shrink-0" />
+                              Add-on
                             </Button>
                             <Button
                               variant="secondary"
                               size="sm"
                               onClick={() => setShowCancelTodayModal(true)}
-                              className="text-danger border-danger/20 hover:bg-danger/10 hover:text-danger hover:border-danger/30 font-bold text-xs"
+                              className="text-danger border-danger/20 hover:bg-danger/10 hover:text-danger hover:border-danger/30 font-bold text-xs whitespace-nowrap"
                             >
-                              Cancel Today <XCircle size={14} className="ml-1.5" />
+                              <XCircle size={14} className="mr-1.5 shrink-0" />
+                              Cancel Today
                             </Button>
                             <Button
                               variant="secondary"
                               size="sm"
                               onClick={() => setShowSkipDayModal(true)}
-                              className="text-primary border-primary/20 hover:bg-primary/10 font-bold text-xs"
+                              className="text-primary border-primary/20 hover:bg-primary/10 font-bold text-xs whitespace-nowrap"
                             >
-                              Skip a Day <Calendar size={14} className="ml-1.5" />
+                              <Calendar size={14} className="mr-1.5 shrink-0" />
+                              Skip a Day
                             </Button>
                           </>
                         )}
@@ -502,10 +505,10 @@ export function CustomerDashboardPage() {
                           variant="secondary"
                           size="sm"
                           onClick={() => setShowPauseModal(true)}
-                          className="text-amber-800 border-amber-300 hover:bg-amber-50 font-bold text-xs"
+                          className="text-amber-800 border-amber-300 hover:bg-amber-50 font-bold text-xs whitespace-nowrap"
                         >
-                          Pause Subscription{" "}
-                          <PauseCircle size={14} className="ml-1.5" />
+                          <PauseCircle size={14} className="mr-1.5 shrink-0" />
+                          Pause Subscription
                         </Button>
                       </>
                     ) : null}
@@ -513,9 +516,10 @@ export function CustomerDashboardPage() {
                       variant="primary"
                       size="sm"
                       onClick={() => navigate("/customer/subscription")}
-                      className="font-bold text-xs"
+                      className="font-bold text-xs whitespace-nowrap"
                     >
-                      Manage <ExternalLink size={14} className="ml-1.5" />
+                      <ExternalLink size={14} className="mr-1.5 shrink-0" />
+                      Manage
                     </Button>
                   </div>
                 </div>
@@ -680,7 +684,7 @@ export function CustomerDashboardPage() {
                                       <button
                                         type="button"
                                         onClick={() => setChangeOptionOrder(order)}
-                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-gold-dark hover:text-primary font-sans transition-colors cursor-pointer bg-gold/10 hover:bg-gold/20 px-2.5 py-1 rounded-lg border border-gold/20"
+                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-gold-dark hover:text-primary font-sans transition-colors cursor-pointer bg-gold/10 hover:bg-gold/20 min-h-[36px] px-3 py-1.5 whitespace-nowrap rounded-lg border border-gold/20"
                                       >
                                         <UtensilsCrossed size={12} /> Change Option
                                       </button>
@@ -693,7 +697,7 @@ export function CustomerDashboardPage() {
                                           setAddonDefaultMeal(order.mealType);
                                           setShowAddAddonModal(true);
                                         }}
-                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:text-gold-dark font-sans transition-colors cursor-pointer bg-primary/10 hover:bg-primary/20 px-2.5 py-1 rounded-lg border border-primary/20"
+                                        className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:text-gold-dark font-sans transition-colors cursor-pointer bg-primary/10 hover:bg-primary/20 min-h-[36px] px-3 py-1.5 whitespace-nowrap rounded-lg border border-primary/20"
                                       >
                                         <PlusCircle size={12} /> Add-on
                                       </button>
@@ -993,7 +997,7 @@ export function CustomerDashboardPage() {
                                 aria-label={`Set ${addr.label} as default address`}
                                 onClick={() => setDefaultAddress(addr.id)}
                                 disabled={isSettingDefault}
-                                className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 text-text-muted hover:text-gold text-[10px] font-bold uppercase tracking-wider transition-all bg-primary/5 px-2.5 py-1 rounded-full border border-primary/10 hover:border-gold/30"
+                                className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 text-text-muted hover:text-gold-dark text-[10px] font-bold uppercase tracking-wider transition-all bg-primary/5 px-2.5 py-1 rounded-full border border-primary/10 hover:border-gold/30"
                               >
                                 Set Default
                               </button>
@@ -1141,7 +1145,19 @@ function TrialMealModal({ onClose, uid, addresses, plans, profile }: any) {
         return;
       }
 
-      await setDoc(doc(db, "orders", orderId), {
+      const trialPrice = plan?.pricingMatrix?.lunch;
+      if (typeof trialPrice !== "number" || trialPrice <= 0) {
+        alert("Trial meal pricing is currently unavailable. Please contact support.");
+        setLoading(false);
+        return;
+      }
+
+      const tomorrowIst = getTodayIST(
+        "Asia/Kolkata",
+        new Date(Date.now() + 86400000),
+      );
+      const batch = writeBatch(db);
+      batch.set(doc(db, "orders", orderId), {
         id: orderId,
         displayId: `ORD-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
         source: "one_time",
@@ -1151,13 +1167,13 @@ function TrialMealModal({ onClose, uid, addresses, plans, profile }: any) {
         customerPhone: profile?.phone,
         address: addressString,
         subscriptionId: null,
-        planId: plan?.id || null,
-        planTier: plan?.tier || "basic",
+        planId: plan.id,
+        planTier: plan.tier || "basic",
         mealType: "lunch", // Default trial is lunch
-        date: new Date(Date.now() + 86400000).toISOString().split("T")[0], // Tomorrow
+        date: tomorrowIst,
         itemsLabel: "Trial Meal (Lunch)",
         selectedOptionId: null,
-        price: plan?.pricingMatrix?.lunch || 65, // Use strict matrix price
+        price: trialPrice,
         currency: "INR",
         status: "scheduled",
         deliveryAddressId: addressId,
@@ -1170,6 +1186,12 @@ function TrialMealModal({ onClose, uid, addresses, plans, profile }: any) {
           serverTimestamp() as unknown as Timestamp as unknown as Timestamp,
         updatedAt: serverTimestamp() as unknown as Timestamp,
       });
+      batch.set(doc(db, "trialClaims", uid), {
+        customerId: uid,
+        orderId,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
 
       await queryClient.invalidateQueries({ queryKey: ["hasPastOrders", uid] });
       setSuccess(true);

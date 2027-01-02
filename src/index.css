@@ -25,7 +25,9 @@
 
   /* ---------- Surfaces ---------- */
   --color-background: #FAF9F6;
+  --color-background-alt: #F4F1EC;
   --color-surface: #FFFFFF;
+  --color-surface-1: #FAF8F5;
   --color-surface-2: #F5F3EF;
   --color-surface-3: #EDEBE5;
   --color-card: #FFFFFF;
@@ -45,6 +47,7 @@
   /* ---------- Border ---------- */
   --color-border: #ECECEC;
   --color-border-strong: #D4C8DC;
+  --color-border-focus: var(--color-secondary);
 
   /* ---------- Semantic Status (Base) ---------- */
   --color-success: #2E7D32;
@@ -117,10 +120,12 @@
   --color-rice-200: var(--color-cream);
   --color-rice-300: #E8DED2;
 
+  --color-ink-300: #A89FB0;
   --color-ink-400: var(--color-text-muted);
   --color-ink-500: var(--color-text-muted);
   --color-ink-600: var(--color-text-muted);
   --color-ink-700: var(--color-text);
+  --color-ink-800: var(--color-text);
   --color-ink-900: var(--color-text);
 
   /* ---------- Breakpoints ---------- */

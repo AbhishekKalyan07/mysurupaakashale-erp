@@ -8,11 +8,13 @@ test.describe('Offline and Resilience Checks', () => {
     // Go offline
     await customerPage.context().setOffline(true);
     
-    // Attempt an action that requires network or verify offline banner
-    // The app might show an offline banner
-    await expect(customerPage.getByRole('heading', { name: "You're Offline" })).toBeVisible();
-    
-    // Go online
+    // Verify non-blocking offline banner appears while main dashboard stays visible/usable
+    const offlineBanner = customerPage.getByTestId('offline-banner');
+    await expect(offlineBanner).toBeVisible();
+    await expect(customerPage.locator('h1', { hasText: 'Customer' })).toBeVisible();
+
+    // Go online and confirm banner clears
     await customerPage.context().setOffline(false);
+    await expect(offlineBanner).toBeHidden();
   });
 });

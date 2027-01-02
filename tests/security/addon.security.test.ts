@@ -38,6 +38,7 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       await setDoc(doc(db, 'users', OTHER_CUSTOMER_UID), { id: OTHER_CUSTOMER_UID, role: 'customer' });
       await setDoc(doc(db, 'users', ADMIN_UID), { id: ADMIN_UID, role: 'admin' });
 
+      await setDoc(doc(db, 'deliveryZones', 'zone-1'), { id: 'zone-1', kitchenId: 'kitchen-1' });
       await setDoc(doc(db, 'subscriptions', 'sub-active'), {
         id: 'sub-active',
         customerId: CUSTOMER_UID,
@@ -77,6 +78,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       price: 40,
       currency: 'INR',
       status: 'scheduled',
+      zoneId: 'zone-1',
+      kitchenId: 'kitchen-1',
       invoiceId: 'inv_sub-active_2099-12-31',
       createdAt: new Date(),
     });
@@ -130,6 +133,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       price: 70,          // 35 * 2 = 70
       currency: 'INR',
       status: 'scheduled',
+      zoneId: 'zone-1',
+      kitchenId: 'kitchen-1',
       invoiceId: 'inv_sub-active_sweet_2099-12-31',
       createdAt: new Date(),
     });
@@ -265,6 +270,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
         price: addon.unitPrice,
         currency: 'INR',
         status: 'scheduled',
+        zoneId: 'zone-1',
+        kitchenId: 'kitchen-1',
         invoiceId: `inv_sub-active_catalog_${addon.id}`,
         createdAt: new Date(),
       });
@@ -868,6 +875,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       price: 40,
       currency: 'INR',
       status: 'scheduled',
+      zoneId: 'zone-1',
+      kitchenId: 'kitchen-1',
       invoiceId: 'inv-prefix-empty',
       createdAt: new Date(),
     });
@@ -898,6 +907,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       price: 20,
       currency: 'INR',
       status: 'scheduled',
+      zoneId: 'zone-1',
+      kitchenId: 'kitchen-1',
       invoiceId: 'inv-prefix-dupes',
       createdAt: new Date(),
     });
@@ -931,6 +942,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       price: 20,
       currency: 'INR',
       status: 'scheduled',
+      zoneId: 'zone-1',
+      kitchenId: 'kitchen-1',
       invoiceId: 'inv-prefix-dupes',
       createdAt: new Date(),
     });
@@ -964,6 +977,8 @@ withEmulator('🔐 Phase D.5 — Add-on & Invoice Security Rules', () => {
       price: 20,
       currency: 'INR',
       status: 'scheduled',
+      zoneId: 'zone-1',
+      kitchenId: 'kitchen-1',
       invoiceId: 'inv-prefix-dupes',
       createdAt: new Date(),
     });

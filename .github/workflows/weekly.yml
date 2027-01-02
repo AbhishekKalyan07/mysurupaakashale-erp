@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: weekly-automation
@@ -61,3 +62,10 @@ jobs:
           path: backup/*.enc
           if-no-files-found: error
           retention-days: 90
+
+      - name: Notify on failure
+        if: failure()
+        uses: ./.github/actions/ops-alert
+        with:
+          workflow_name: 'Weekly Automation Tasks'
+          webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}

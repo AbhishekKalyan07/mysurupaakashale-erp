@@ -35,6 +35,20 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isActiveSignedIn() {
+      let uPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isSignedIn() && (!exists(uPath) || get(uPath).data.get('isActive', true) == true);
+    }
+
+    function isEmailVerifiedIfPresent() {
+      return !('email' in request.auth.token) || request.auth.token.get('email_verified', false) == true;
+    }
+
+    function isActiveOwnedSub(subId) {
+      let s = get(/databases/$(database)/documents/subscriptions/$(subId)).data;
+      return s.customerId == request.auth.uid && s.status == 'active';
+    }
+
     function callerDoc() {
       return (isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)))
         ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data : null;
@@ -218,7 +232,7 @@ service cloud.firestore {
 
     // ---------- users/{userId} ----------
     match /users/{userId} {
-      allow read: if isOwner(userId) || isAdmin() || isAccounts() ||
+      allow read: if (isOwner(userId) && isActiveSignedIn()) || isAdmin() || isAccounts() ||
                      (isAssignedPartnerOfCaller(userId) &&
                       resource.data.get('role', null) == 'delivery_partner') ||
                      (isDeliveryPartner() && resource.data.get('deliveryPartnerId', null) == request.auth.uid);
@@ -227,6 +241,7 @@ service cloud.firestore {
       // Phase 9: Admin can create staff users directly from the client
       allow create: if (isOwner(userId) &&
                         request.resource.data.role == 'customer' &&
+                        request.resource.data.get('isActive', true) == true &&
                         request.resource.data.get('creditBalance', 0) == 0 &&
                         !('deliveryPartnerId' in request.resource.data) &&
                         !('mealDeliveryPartners' in request.resource.data)) || isAdmin();
@@ -244,7 +259,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /addresses/{addressId} {
-        allow read: if isOwner(userId) || isAdmin();
+        allow read: if (isOwner(userId) && isActiveSignedIn()) || isAdmin();
 
         // Paired Address Creation:
         // Must be owner or admin, ID must match document path, and root user doc must existAfter
@@ -335,7 +350,7 @@ service cloud.firestore {
 
     // ---------- addons/{addonId} — authoritative add-on catalog ----------
     match /addons/{addonId} {
-      allow read: if isSignedIn();
+      allow read: if isActiveSignedIn();
       allow write: if isAdmin();
     }
 
@@ -355,7 +370,7 @@ service cloud.firestore {
 
     // ---------- kitchens/{kitchenId} ----------
     match /kitchens/{kitchenId} {
-      allow read: if isSignedIn();
+      allow read: if isActiveSignedIn();
       allow write: if isAdmin();
     }
 
@@ -364,8 +379,7 @@ service cloud.firestore {
       allow read: if isAuthorizedKitchen(resource.data.kitchenId) || isAdmin();
 
       allow create: if isAdmin() ||
-        (isKitchen() &&
-         request.resource.data.kitchenId == callerKitchenId());
+        isAuthorizedKitchen(request.resource.data.get('kitchenId', null));
 
       allow update: if isAdmin() ||
         (isAuthorizedKitchen(resource.data.kitchenId) &&
@@ -376,7 +390,7 @@ service cloud.firestore {
 
     // ---------- deliveryZones/{zoneId} ----------
     match /deliveryZones/{zoneId} {
-      allow read: if isSignedIn();
+      allow read: if isActiveSignedIn();
       allow write: if isAdmin();
     }
 
@@ -692,13 +706,13 @@ service cloud.firestore {
       function isValidCustomerSubscriptionUpdate(changed) {
         let d = request.resource.data;
         let prev = resource.data;
-        return changed.hasOnly(['status', 'updatedAt', 'pauseStartDate', 'pauseEndDate', 'quantity', 'mealPreferences', 'autoRenew', 'cancellationDate']) &&
+        let sameStatus = d.get('status', null) == prev.get('status', null);
+        return isEmailVerifiedIfPresent() &&
+               changed.hasOnly(['status', 'updatedAt', 'pauseStartDate', 'pauseEndDate', 'quantity', 'mealPreferences', 'autoRenew', 'cancellationDate']) &&
                (!('quantity' in changed) ||
-                (d.get('quantity', null) is int && d.quantity >= 1 && d.quantity <= 50)) &&
-               (isAllowedCustomerTransition() ||
-                (d.get('status', null) == prev.get('status', null) &&
-                 (prev.status in ['pending_payment', 'active', 'paused']) &&
-                 !changed.hasOnly(['status', 'updatedAt']))) &&
+                (d.get('quantity', null) is int && d.quantity >= 1 && d.quantity <= 10)) &&
+               ((sameStatus && (prev.status in ['pending_payment', 'active', 'paused']) && !changed.hasOnly(['status', 'updatedAt'])) ||
+                (!sameStatus && isAllowedCustomerTransition())) &&
                (!('mealPreferences' in changed) || isValidCustomerMealPrefsUpdate(prev.mealPreferences, d.mealPreferences, /databases/$(database)/documents/mealPlans/$(prev.planId)));
       }
 
@@ -733,8 +747,9 @@ service cloud.firestore {
         );
       }
 
-      allow read: if isSignedIn() &&
-                     (resource.data.customerId == request.auth.uid || isAdmin() || isAccounts() || isKitchen());
+      allow read: if isActiveSignedIn() &&
+                     (resource.data.customerId == request.auth.uid || isAdmin() || isAccounts() ||
+                      isAuthorizedKitchen(resource.data.get('kitchenId', null)));
 
       allow create: if isSignedIn() &&
                        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
@@ -754,8 +769,9 @@ service cloud.firestore {
           return get(/databases/$(database)/documents/subscriptions/$(subscriptionId)).data;
         }
 
-        allow read: if isSignedIn() &&
-                       (parentSubscription().customerId == request.auth.uid || isAdmin() || isKitchen());
+        allow read: if isActiveSignedIn() &&
+                       (parentSubscription().customerId == request.auth.uid || isAdmin() ||
+                        isAuthorizedKitchen(parentSubscription().get('kitchenId', null)));
         // Skip creation: before cutoff → ALLOW; after cutoff → DENY.
         // request.time is server-authoritative — the client cannot spoof it.
         function isValidSkipMealTypes() {
@@ -1051,9 +1067,16 @@ service cloud.firestore {
                          request.resource.data.price == request.resource.data.addonUnitPrice * request.resource.data.addonQuantity));
 
       allow create: if isCustomer() &&
+                       isEmailVerifiedIfPresent() &&
                        request.resource.data.customerId == request.auth.uid &&
                        request.resource.data.source == 'one_time' &&
                        request.resource.data.status == 'scheduled' &&
+                       // One-time trial only: atomic trialClaims/{uid} prevents repeat claims
+                       !exists(/databases/$(database)/documents/trialClaims/$(request.auth.uid)) &&
+                       existsAfter(/databases/$(database)/documents/trialClaims/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/trialClaims/$(request.auth.uid)).data.get('orderId', null) == orderId &&
+                       request.resource.data.deliveryAddressId is string &&
+                       exists(/databases/$(database)/documents/users/$(request.auth.uid)/addresses/$(request.resource.data.deliveryAddressId)) &&
                        request.resource.data.planId is string &&
                        exists(/databases/$(database)/documents/mealPlans/$(request.resource.data.planId)) &&
                        request.resource.data.price == get(/databases/$(database)/documents/mealPlans/$(request.resource.data.planId)).data.pricingMatrix[request.resource.data.mealType] &&
@@ -1100,8 +1123,10 @@ service cloud.firestore {
                        request.resource.data.get('isAddon', false) == true &&
                        request.resource.data.status == 'scheduled' &&
                        request.resource.data.subscriptionId is string &&
-                       exists(/databases/$(database)/documents/subscriptions/$(request.resource.data.subscriptionId)) &&
-                       get(/databases/$(database)/documents/subscriptions/$(request.resource.data.subscriptionId)).data.customerId == request.auth.uid &&
+                       isActiveOwnedSub(request.resource.data.subscriptionId) &&
+                       request.resource.data.get('zoneId', null) is string &&
+                       get(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)).data.get('kitchenId', null) == request.resource.data.kitchenId &&
+                       isEmailVerifiedIfPresent() &&
                        request.resource.data.date is string &&
                        request.resource.data.date.size() == 10 &&
                        request.resource.data.mealType in ['breakfast', 'lunch', 'dinner'] &&
@@ -1124,10 +1149,6 @@ service cloud.firestore {
                        (!('deliveryAddressId' in request.resource.data) ||
                         request.resource.data.deliveryAddressId == null ||
                         exists(/databases/$(database)/documents/users/$(request.auth.uid)/addresses/$(request.resource.data.deliveryAddressId))) &&
-                       (!('zoneId' in request.resource.data) ||
-                        request.resource.data.zoneId == null ||
-                        (exists(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)) &&
-                         get(/databases/$(database)/documents/deliveryZones/$(request.resource.data.zoneId)).data.kitchenId == request.resource.data.kitchenId)) &&
                        request.resource.data.keys().hasOnly([
                          'id', 'source', 'customerId', 'subscriptionId', 'planTier',
                          'mealType', 'date', 'mealName', 'itemsLabel', 'mealQuantity',
@@ -1230,10 +1251,11 @@ service cloud.firestore {
 
     // ---------- deliveries/{deliveryId} ----------
     match /deliveries/{deliveryId} {
-      allow read: if isSignedIn() &&
+      allow read: if isActiveSignedIn() &&
                      (resource.data.customerId == request.auth.uid ||
                       resource.data.deliveryPartnerId == request.auth.uid ||
-                      isAdmin() || isKitchen());
+                      isAdmin() ||
+                      isAuthorizedKitchen(resource.data.get('kitchenId', null)));
 
       // Admin/System only writes
       allow write: if isAdmin();
@@ -1241,7 +1263,7 @@ service cloud.firestore {
 
     // ---------- dailyDeliveryStates/{date} ----------
     match /dailyDeliveryStates/{date} {
-      allow read: if isSignedIn();
+      allow read: if isActiveSignedIn();
       allow update, delete: if isAdmin();
       allow create: if isAdmin() || (isDeliveryPartner() && request.resource.data.keys().hasOnly(['id', 'status', 'createdAt', 'updatedAt']) && request.resource.data.status == 'open');
 
@@ -1370,9 +1392,58 @@ service cloud.firestore {
                isValidCustomerAddonOrderRefForInvoice(item.orderId, item.amount);
       }
 
-      allow read: if isSignedIn() && (resource == null || resource.data.customerId == request.auth.uid || isAdmin() || isAccounts());
-      allow create: if (invoiceActorRole() in ['admin', 'accounts'] && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0) ||
+      function isValidAccountsInvoiceCreate() {
+        let d = request.resource.data;
+        return invoiceActorRole() == 'accounts' &&
+               d.get('status', '') in ['draft', 'issued'] &&
+               d.get('totalAmount', -1) is number &&
+               d.totalAmount >= 0 &&
+               d.totalAmount <= 1000000 &&
+               d.get('paidAmount', 0) is number && d.get('paidAmount', 0) >= 0 &&
+               d.get('collectedAmount', 0) is number && d.get('collectedAmount', 0) >= 0 &&
+               d.get('creditApplied', 0) is number && d.get('creditApplied', 0) >= 0 &&
+               d.get('confirmedRefunds', 0) is number && d.get('confirmedRefunds', 0) >= 0 &&
+               d.keys().hasOnly([
+                 'id', 'invoiceNumber', 'customerId', 'subscriptionId', 'lineItems',
+                 'subtotal', 'taxRate', 'taxAmount', 'totalAmount', 'paidAmount',
+                 'collectedAmount', 'creditApplied', 'depositHeld', 'remainingToRefund',
+                 'confirmedRefunds', 'deductedOrderIds', 'currency', 'status',
+                 'billingPeriodStart', 'billingPeriodEnd', 'dueDate', 'paidAt',
+                 'paymentId', 'notes', 'createdAt', 'updatedAt'
+               ]);
+      }
+
+      function isAllowedAccountsInvoiceStatusTransition(prevStatus, nextStatus) {
+        return (prevStatus == nextStatus) ||
+               (prevStatus == 'draft' && nextStatus in ['issued', 'void']) ||
+               (prevStatus == 'issued' && nextStatus in ['overdue', 'paid', 'void']) ||
+               (prevStatus == 'overdue' && nextStatus in ['paid', 'void']);
+      }
+
+      function isValidAccountsInvoiceUpdate() {
+        let d = request.resource.data;
+        let prev = resource.data;
+        return invoiceActorRole() == 'accounts' &&
+               unchanged('customerId') &&
+               unchanged('subscriptionId') &&
+               unchanged('currency') &&
+               unchanged('createdAt') &&
+               unchanged('invoiceNumber') &&
+               isAllowedAccountsInvoiceStatusTransition(prev.get('status', ''), d.get('status', '')) &&
+               d.get('totalAmount', -1) is number &&
+               d.totalAmount >= 0 &&
+               d.totalAmount <= 1000000 &&
+               d.get('paidAmount', 0) is number && d.get('paidAmount', 0) >= 0 &&
+               d.get('collectedAmount', 0) is number && d.get('collectedAmount', 0) >= 0 &&
+               d.get('creditApplied', 0) is number && d.get('creditApplied', 0) >= 0 &&
+               d.get('confirmedRefunds', 0) is number && d.get('confirmedRefunds', 0) >= 0;
+      }
+
+      allow read: if isActiveSignedIn() && (resource == null || resource.data.customerId == request.auth.uid || isAdmin() || isAccounts());
+      allow create: if (invoiceActorRole() == 'admin' && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0) ||
+                       isValidAccountsInvoiceCreate() ||
                        (invoiceActorRole() == 'customer' &&
+                        isEmailVerifiedIfPresent() &&
                         request.resource.data.customerId == request.auth.uid &&
                         request.resource.data.status in ['draft', 'issued'] &&
                         request.resource.data.get('paidAmount', 0) == 0 &&
@@ -1381,8 +1452,7 @@ service cloud.firestore {
                         request.resource.data.get('paymentId', null) == null &&
                         request.resource.data.get('paidAt', null) == null &&
                         request.resource.data.subscriptionId is string &&
-                        exists(/databases/$(database)/documents/subscriptions/$(request.resource.data.subscriptionId)) &&
-                        get(/databases/$(database)/documents/subscriptions/$(request.resource.data.subscriptionId)).data.customerId == request.auth.uid &&
+                        isActiveOwnedSub(request.resource.data.subscriptionId) &&
                         request.resource.data.totalAmount is number &&
                         request.resource.data.totalAmount > 0 &&
                         request.resource.data.totalAmount <= 1000000 &&
@@ -1412,6 +1482,7 @@ service cloud.firestore {
         let orderPath = /databases/$(database)/documents/orders/$(added.orderId);
         let ord = existsAfter(orderPath) ? getAfter(orderPath).data : null;
         return invoiceActorRole() == 'customer' &&
+               isEmailVerifiedIfPresent() &&
                prev.customerId == request.auth.uid &&
                onlyChangedFields(['lineItems', 'subtotal', 'totalAmount', 'updatedAt']) &&
                d.customerId == request.auth.uid &&
@@ -1441,7 +1512,8 @@ service cloud.firestore {
                ord.get('price', null) == added.amount;
       }
 
-      allow update: if (invoiceActorRole() in ['admin', 'accounts'] && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0) ||
+      allow update: if (invoiceActorRole() == 'admin' && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0) ||
+                       isValidAccountsInvoiceUpdate() ||
                        isValidCustomerAddonInvoiceUpdate();
       allow delete: if isAdmin();
     }
@@ -1504,7 +1576,7 @@ service cloud.firestore {
     }
 
     match /orderGenerationRuns/{runId} {
-      allow read: if isKitchen() || isAdmin();
+      allow read: if isAdmin();
       allow write: if isAdmin(); // Phase 4: Manual order generation via Admin UI
     }
 
@@ -1557,21 +1629,43 @@ service cloud.firestore {
     }
 
     match /settings/userCounters {
-      allow read: if isSignedIn();
-      allow create: if isAdmin() || (isSignedIn() && callerLacksDisplayId() && isValidCustomerCounterCreate() && callerAssignedMatchingDisplayIdAfter());
-      allow update: if isAdmin() || (isSignedIn() && callerLacksDisplayId() && isValidCustomerCounterUpdate() && callerAssignedMatchingDisplayIdAfter());
+      allow read: if isActiveSignedIn();
+      allow create: if isAdmin() || (isActiveSignedIn() && callerLacksDisplayId() && isValidCustomerCounterCreate() && callerAssignedMatchingDisplayIdAfter());
+      allow update: if isAdmin() || (isActiveSignedIn() && callerLacksDisplayId() && isValidCustomerCounterUpdate() && callerAssignedMatchingDisplayIdAfter());
       allow delete: if false;
     }
 
+    function isValidInvoiceCounterCreateForAccounts() {
+      let keys = request.resource.data.keys();
+      let curY = string(request.time.year());
+      let nextY = string(request.time.year() + 1);
+      return keys.size() == 1 && (
+        (keys.hasOnly([curY]) && request.resource.data[curY] == 1) ||
+        (keys.hasOnly([nextY]) && request.resource.data[nextY] == 1)
+      );
+    }
+
+    function isValidInvoiceCounterUpdateForAccounts() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let curY = string(request.time.year());
+      let nextY = string(request.time.year() + 1);
+      return changed.size() == 1 && (
+        (changed.hasOnly([curY]) && isValidCounterField(curY)) ||
+        (changed.hasOnly([nextY]) && isValidCounterField(nextY))
+      );
+    }
+
     match /settings/invoiceCounters {
-      allow read, create, update: if isAdmin() || isAccounts();
+      allow read: if isAdmin() || isAccounts();
+      allow create: if isAdmin() || (isAccounts() && isValidInvoiceCounterCreateForAccounts());
+      allow update: if isAdmin() || (isAccounts() && isValidInvoiceCounterUpdateForAccounts());
       allow delete: if false;
     }
 
     match /settings/{settingId} {
       // Settings may contain internal configuration (pricing, cutoff times,
       // zone config).
-      allow read: if isSignedIn() && settingId != 'invoiceCounters';
+      allow read: if isActiveSignedIn() && settingId != 'invoiceCounters';
       allow create, update: if isAdmin() && settingId != 'userCounters' && settingId != 'invoiceCounters'; // Phase 1: Settings updated by admin
       allow delete: if false; // Settings cannot be deleted
     }
@@ -1788,6 +1882,21 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // ---------- trialClaims/{uid} (one-time trial enforcement) ----------
+    match /trialClaims/{uid} {
+      allow read: if (isOwner(uid) && isActiveSignedIn()) || isAdmin();
+      allow create: if isCustomer() &&
+                       isEmailVerifiedIfPresent() &&
+                       request.auth.uid == uid &&
+                       !exists(/databases/$(database)/documents/trialClaims/$(uid)) &&
+                       request.resource.data.get('orderId', null) is string &&
+                       existsAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)) &&
+                       getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get('customerId', null) == uid &&
+                       getAfter(/databases/$(database)/documents/orders/$(request.resource.data.orderId)).data.get('source', null) == 'one_time';
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
 
     // ---------- pricingConfigurations/{configId} (Phase E2) ----------
     match /pricingConfigurations/{configId} {
@@ -1815,7 +1924,7 @@ service cloud.firestore {
                d.get('status', '') in ['active', 'scheduled', 'archived'];
       }
 
-      allow read: if isSignedIn();
+      allow read: if isActiveSignedIn();
       allow create: if isAdmin() && isValidPricingConfig();
       // Only scheduled future configurations can have prices edited freely.
       // Active configurations may only have status updated (e.g. to 'archived') or effectiveTo set to prevent historical distortion.

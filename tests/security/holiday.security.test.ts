@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { initializeTestEnvironment, RulesTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 
@@ -155,7 +155,7 @@ describe('Holiday Security Rules', () => {
     });
 
     it('allows customer one-time order creation if holiday is cancelled', async () => {
-      // 1. Create CANCELLED holiday, meal plan, and delivery zone
+      // 1. Create CANCELLED holiday, meal plan, delivery zone, and customer address
       await testEnv.withSecurityRulesDisabled(async (context) => {
         await setDoc(doc(context.firestore(), 'holidays', HOLIDAY_ID), {
           ...VALID_HOLIDAY_DOC,
@@ -167,12 +167,17 @@ describe('Holiday Security Rules', () => {
         await setDoc(doc(context.firestore(), 'deliveryZones', 'zone-1'), {
           kitchenId: 'kitchen-1'
         });
+        await setDoc(doc(context.firestore(), 'users', customerAuth.uid, 'addresses', 'addr-1'), {
+          id: 'addr-1',
+          line1: 'Addr'
+        });
       });
 
-      // 2. Customer tries to create order for that date -> Should succeed
+      // 2. Customer creates order + trialClaim atomically for that date -> Should succeed
       const custDb = testEnv.authenticatedContext(customerAuth.uid).firestore();
       const orderRef = doc(custDb, 'orders', 'ord-1');
-      await assertSucceeds(setDoc(orderRef, {
+      const batch = writeBatch(custDb);
+      batch.set(orderRef, {
         id: 'ord-1',
         displayId: 'O-1234',
         source: 'one_time',
@@ -195,7 +200,12 @@ describe('Holiday Security Rules', () => {
         kitchenId: 'kitchen-1',
         createdAt: 'ts',
         updatedAt: 'ts'
-      }));
+      });
+      batch.set(doc(custDb, 'trialClaims', customerAuth.uid), {
+        customerId: customerAuth.uid,
+        orderId: 'ord-1',
+      });
+      await assertSucceeds(batch.commit());
     });
   });
 });

@@ -89,7 +89,7 @@ export function CustomerOrderHistoryPage() {
           <span className="text-xs uppercase font-sans tracking-widest text-ink-500 font-semibold">
             {t("customer.myAccount")}
           </span>
-          <h1 className="text-2xl sm:text-3xl font-serif font-bold text-ink-900 mt-0.5">
+          <h1 className="text-2xl sm:text-3xl font-display font-bold text-ink-900 mt-0.5">
             {t("customer.orderHistory")}
           </h1>
         </div>

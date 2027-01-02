@@ -4,9 +4,9 @@ import { useOnlineStatus } from "@/shared/hooks/useOnlineStatus";
 import { useEffect, useState } from "react";
 
 /**
- * Full-page offline indicator. Renders `children` while online and
- * overlays a blocking offline screen the moment connectivity drops.
- * Automatically recovers and hides itself when the connection returns.
+ * Non-blocking offline indicator banner. Keeps `children` mounted and
+ * interactive while offline so kitchen/delivery staff can keep reading cached
+ * data and queuing Firestore writes via persistentLocalCache.
  */
 export function OfflineGuard({ children }: { children: React.ReactNode }) {
   const isOnline = useOnlineStatus();
@@ -16,7 +16,7 @@ export function OfflineGuard({ children }: { children: React.ReactNode }) {
     // Small delay to avoid flashing on brief connection hiccups
     let timeout: ReturnType<typeof setTimeout>;
     if (!isOnline) {
-      timeout = setTimeout(() => setShowOffline(true), 800);
+      timeout = setTimeout(() => setShowOffline(true), 1500);
     } else {
       setShowOffline(false);
     }
@@ -25,8 +25,21 @@ export function OfflineGuard({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      {showOffline && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="offline-banner"
+          className="fixed top-0 inset-x-0 z-[60] flex items-center justify-center gap-2 bg-amber-900 text-amber-50 px-4 py-2 text-xs font-medium shadow-md"
+        >
+          <WifiOff size={14} className="shrink-0" />
+          <span>
+            Offline — showing saved data. Changes will sync when connection
+            returns.
+          </span>
+        </div>
+      )}
       {children}
-      {showOffline && <OfflineState />}
     </>
   );
 }

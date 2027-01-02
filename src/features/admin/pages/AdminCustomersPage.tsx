@@ -10,7 +10,6 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  Filter,
   MoreVertical,
   Copy,
   Receipt,
@@ -970,7 +969,7 @@ function CustomerDetailDialog({
   return (
     <div className="fixed inset-0 z-50 bg-primary/40 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-background rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90dvh] my-auto overflow-y-auto border border-primary/20 flex flex-col">
-        <div className="p-4 sm:p-6 border-b border-primary/10 flex justify-between items-start bg-primary/5 shrink-0">
+        <div className="p-4 sm:p-6 border-b border-primary/10 flex flex-wrap gap-3 justify-between items-start bg-primary/5 shrink-0">
           <div>
             <h2 className="text-xl sm:text-2xl font-bold text-primary font-display">
               Customer Details
@@ -991,14 +990,14 @@ function CustomerDetailDialog({
                   );
                   toast.success("Customer ID copied!");
                 }}
-                className="text-[11px] font-mono text-primary/70 hover:text-primary bg-primary/5 hover:bg-primary/10 px-2 py-1 rounded border border-primary/10 flex items-center gap-1 transition-colors cursor-pointer min-h-[28px]"
+                className="text-[11px] font-mono text-primary/70 hover:text-primary bg-primary/5 hover:bg-primary/10 px-2 py-1 rounded border border-primary/10 flex items-center gap-1 transition-colors cursor-pointer min-h-[32px] h-8"
                 title="Copy Customer ID"
               >
                 Copy ID <Copy size={12} />
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {isLoadingSubs ? (
               <div className="h-8 w-28 bg-primary/10 animate-pulse rounded-[14px]" />
             ) : currentActiveSub ? (
@@ -2058,7 +2057,7 @@ export function AdminCustomersPage() {
               value={search}
               onChange={handleSearchChange}
               placeholder="Search..."
-              className="w-full pl-10 pr-16 h-11 bg-card border border-border rounded-[14px] text-sm text-text placeholder:text-text-faint focus:outline-none focus:ring-2 focus:ring-secondary/20 focus:border-secondary/60 shadow-xs transition-colors"
+              className="w-full pl-10 pr-10 h-11 bg-card border border-border rounded-[14px] text-sm text-text placeholder:text-text-faint focus:outline-none focus:ring-2 focus:ring-secondary/20 focus:border-secondary/60 shadow-xs transition-colors"
             />
             <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
               {search && (
@@ -2069,13 +2068,6 @@ export function AdminCustomersPage() {
                   <X size={14} />
                 </button>
               )}
-              <div className="w-[1px] h-4 bg-border hidden sm:block"></div>
-              <button className="text-text-muted hover:text-primary transition-colors flex items-center gap-1.5 p-1 rounded hover:bg-surface-2">
-                <Filter size={16} />
-                <span className="text-xs font-semibold hidden sm:inline">
-                  Filter
-                </span>
-              </button>
             </div>
           </div>
         </div>
